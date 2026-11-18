@@ -1,0 +1,485 @@
+{
+  "audit_baseline": "8e9b6e15ae5dcb0d085ac85dd54b0148828f0ddc",
+  "behavior_map": [
+    {
+      "additional_evidence": "fresh locked environment; stale-lock refusal; style-fault refusal and positive full gate from outside a source copy",
+      "declared_automated_exercise": "Fresh-environment qualification in dated bootstrap evidence",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Bootstrap source checks",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "`VendorTests.test_sync_then_check_passes_and_keeps_the_local_router`, `VendorTests.test_edited_vendored_file_is_refused`",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Vendored skills stay pinned",
+      "status": "verified"
+    },
+    {
+      "additional_evidence": "calibrated four-case vendor oracle plus actual readonly-parent and immutable-manifest faults",
+      "declared_automated_exercise": "`VendorTests.test_recorded_patch_applies_and_a_stale_patch_refuses`, `VendorTests.test_missing_upstream_path_refuses_without_changing_the_package`, `VendorTests.test_missing_upstream_notice_refuses_without_changing_the_package`",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Vendor sync is all or nothing",
+      "status": "verified"
+    },
+    {
+      "additional_evidence": "19 explicit full-catalog installer operations including wrapper and preserved sentinel bytes/mode",
+      "declared_automated_exercise": "`StackTests.test_install_runs_packaged_driver_and_repeat_is_noop`, missing-reference and collision tests",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Install and repeat",
+      "status": "verified"
+    },
+    {
+      "additional_evidence": "19 explicit full-catalog installer operations including wrapper and preserved sentinel bytes/mode",
+      "declared_automated_exercise": "Drift and executable-mode tests",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Update and verify",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "`StackTests.test_removed_owned_package_is_backed_up_and_restorable`",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Retire previously owned tools",
+      "status": "verified"
+    },
+    {
+      "additional_evidence": "19 explicit full-catalog installer operations including wrapper and preserved sentinel bytes/mode",
+      "declared_automated_exercise": "First-install restore and later-edit tests",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Restore",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "Baseline fixture and binary/empty restoration tests",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Preserve persisted installer contracts",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "Invalid transaction metadata/path and malformed late-snapshot tests",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Refuse malformed recovery records",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "Noncanonical after/before and canonical-alternative tests",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Preserve backup wire matching",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "`StackTests.test_interrupted_install_recovers_original_state_and_preserves_new_edits`, `StackTests.test_failed_write_leaves_a_recoverable_transaction`",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Recover interruption",
+      "status": "verified"
+    },
+    {
+      "additional_evidence": "19 explicit full-catalog installer operations including wrapper and preserved sentinel bytes/mode",
+      "declared_automated_exercise": "Writer-lock test",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Coordinate writers",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "Exact-identity legacy test",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Retire legacy files",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "`LandingTests` real CLI/Git journeys",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Land direct/queued work",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "`LandingTests` drift, preservation, conflict and version cases",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Refuse unsafe/stale landing",
+      "status": "verified"
+    },
+    {
+      "declared_automated_exercise": "`LandingTests` interruption and contention cases",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Recover interrupted landing",
+      "status": "verified"
+    },
+    {
+      "additional_evidence": "18 release operations, two identical builds and full-catalog successor upgrade/rollback",
+      "declared_automated_exercise": "`ReleaseTests` reproducibility, source and collision cases",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Build a versioned release",
+      "status": "verified"
+    },
+    {
+      "additional_evidence": "18 release operations, two identical builds and full-catalog successor upgrade/rollback",
+      "declared_automated_exercise": "`ReleaseTests` archive rejection and damaged-gzip cases",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Inspect and unpack releases",
+      "status": "verified"
+    },
+    {
+      "additional_evidence": "18 release operations, two identical builds and full-catalog successor upgrade/rollback",
+      "declared_automated_exercise": "`ReleaseTests` qualification and upgrade cases",
+      "fresh_evidence": "69-test actual CLI/Git source suite at audit baseline",
+      "journey": "Qualify and roll back a bundle",
+      "status": "verified"
+    }
+  ],
+  "benchmark": {
+    "absolute_threshold_ms": 10.0,
+    "baseline_commit": "8560cf63c5b7d8e1109ec571076cda88d1cf4c3e",
+    "baseline_median_ms": 82.861,
+    "baseline_ms": [
+      493.118,
+      82.861,
+      293.913,
+      42.106,
+      38.8
+    ],
+    "baseline_range_ms": [
+      38.8,
+      493.118
+    ],
+    "candidate_median_ms": 46.804,
+    "candidate_ms": [
+      43.075,
+      46.804,
+      74.663,
+      47.074,
+      44.43
+    ],
+    "candidate_range_ms": [
+      43.075,
+      74.663
+    ],
+    "candidate_sha256": "8722f3ed29fa98310001e970c7f823a7cda6128086467166275c08ae8564aff5",
+    "delta_ms": -36.057,
+    "delta_percent": -43.515,
+    "exit": 0,
+    "material_threshold_exceeded": false,
+    "outputs_equivalent": true,
+    "ranges_overlap": true,
+    "relative_threshold_percent": 25.0,
+    "samples_per_implementation": 5,
+    "verdict": "inconclusive: sample ranges overlap"
+  },
+  "claim_checks": [
+    {
+      "basis": "direct source and outside-cwd gate exits/logs, 69 tests each, corrected bootstrap command receipts",
+      "id": "F1",
+      "verdict": "supported"
+    },
+    {
+      "basis": "19 direct installer commands, complete source/target byte-mode comparisons, refusal and restore assertions",
+      "id": "F2",
+      "verdict": "supported"
+    },
+    {
+      "basis": "same calibrated oracle detects three historical failures and passes current cases; two real filesystem faults preserve current prior state",
+      "id": "F3",
+      "verdict": "supported"
+    },
+    {
+      "basis": "18 release command receipts, independent archive hashes and full-catalog rollback state comparisons",
+      "id": "F4",
+      "verdict": "supported"
+    },
+    {
+      "basis": "retained native artifacts, exact committed source extraction, independent six-case execution per repair and parent patch/procedure review",
+      "id": "F5",
+      "verdict": "supported"
+    },
+    {
+      "basis": "guided mission produced inspectable useful outputs and passing repairs; no causal effectiveness/autonomous routing claim",
+      "id": "I1",
+      "verdict": "supported within stated scope"
+    },
+    {
+      "basis": "bounded executable passes plus explicit unrun/blocked rows prevent a full-acceptance conclusion",
+      "id": "I2",
+      "verdict": "supported"
+    }
+  ],
+  "controller_corrections": [
+    "Installer refusal oracle corrected from exit 2/JSON to owning exit 1/stderr contract.",
+    "Stale-lock negative input changed to an empty dependency graph after an offline-index prerequisite obscured the first attempt.",
+    "Successor source fixture restored the bundle README to the source-required docs/release-bundle.md path.",
+    "The all-enabled discovery override was ineffective; it is recorded as blocked, not passed."
+  ],
+  "date": "2026-11-18",
+  "entrypoint_files": 86,
+  "environment": {
+    "machine": "arm64",
+    "os": "Darwin",
+    "python": "3.13.15",
+    "uv": "uv 0.7.8 (0ddcc1905 2025-05-23)"
+  },
+  "full_dogfood_acceptance": false,
+  "guided_trial_counts": {
+    "codex": 18,
+    "trae": 19,
+    "unrun_nested_methods": 67
+  },
+  "human_report_sha256": "7c0f5ead75e853b4bf4353ae2ecf303bc9ed158e1671c17e45640795c9b2d804",
+  "hypotheses_rejected": [
+    "The suspected missing pstack prototype playbook is present in both package and pinned public upstream tree."
+  ],
+  "integration": {
+    "item": "self-check-20261118",
+    "method": "configured phi9t-land direct local lane",
+    "new_remote_publication": false,
+    "receipt_owner": "Git common-directory immutable landing records"
+  },
+  "live_roots": {
+    "claude": {
+      "files": 197,
+      "outcome": "verified"
+    },
+    "new_installations": false,
+    "shared": {
+      "files": 197,
+      "outcome": "verified"
+    }
+  },
+  "method_matrix": "2026-11-18-self-check-methods.tsv",
+  "native_trials": [
+    {
+      "base": "1508c80e50df976a28804f53c43b349f1d4b0c20",
+      "candidate": "39fe1959e36ed31a0bf219ddf9a051dc61821d7e",
+      "independent_parent_cases": 6,
+      "method_selection": "guided, not an autonomous routing experiment",
+      "runtime": "codex",
+      "source": "all product inputs from audit baseline except vendor.py restored from public 89d1897",
+      "source_gate_tests": 70,
+      "status": "verified controlled historical-repair trial",
+      "vendor_program_sha256": "8dce45e5f4287bf9a4216bd7e634550e12effc2da64b831ba1dac59557f82da5"
+    },
+    {
+      "base": "8560cf63c5b7d8e1109ec571076cda88d1cf4c3e",
+      "candidate": "016cacd52d5355f1653a44f751308bf341617f87",
+      "independent_parent_cases": 6,
+      "method_selection": "guided, not an autonomous routing experiment",
+      "runtime": "trae",
+      "source": "all product inputs from audit baseline except vendor.py restored from public 89d1897",
+      "source_gate_tests": 69,
+      "status": "verified controlled historical-repair trial",
+      "vendor_program_sha256": "8722f3ed29fa98310001e970c7f823a7cda6128086467166275c08ae8564aff5"
+    }
+  ],
+  "new_remote_publication": false,
+  "overall": "partial acceptance; complete coverage accounting; no product regression observed in exercised cases",
+  "preservation": {
+    "changed_selected_files": [],
+    "global_installations": "unchanged and verified against frozen release source",
+    "processes": "both native method trials and discovery processes exited",
+    "retained": "private evidence, source fixtures, caches, archives, profile snapshots and closed landing records",
+    "runtime_state_change_categories": [
+      "cache/experiment/usage metadata; changed values retained"
+    ],
+    "runtime_state_changed_key_count": 9,
+    "scratch_installs": "all restored",
+    "selected_profile_files_and_symlinks": 7920,
+    "trae_added_trust_entry": "run-owned entry identified and removed; exact prior bytes/mode restored"
+  },
+  "product_changes": false,
+  "production_package_inputs_changed": false,
+  "programs": [
+    {
+      "entry": "#!/usr/bin/env bash",
+      "path": "scripts/install.sh",
+      "scope": "native checked entrypoint",
+      "sha256": "b2dfe09f3c1df067395a717149ec58a4faa3423e3821fb987dedb70637e848a2",
+      "status": "verified"
+    },
+    {
+      "entry": "#!/usr/bin/env python3",
+      "path": "scripts/release.py",
+      "scope": "native checked entrypoint",
+      "sha256": "966c34cdc10677ab00f0703b3c4ebdf19d9609ba28ae3dbf9216a448f99e4b02",
+      "status": "verified"
+    },
+    {
+      "entry": "#!/usr/bin/env python3",
+      "path": "scripts/stack.py",
+      "scope": "native checked entrypoint",
+      "sha256": "942c17c3b32f7d7ae5fe7a70cad1b51683043d1318847ffebd535c2a3bb9553e",
+      "status": "verified"
+    },
+    {
+      "entry": "#!/usr/bin/env python3",
+      "path": "scripts/vendor.py",
+      "scope": "native checked entrypoint",
+      "sha256": "9e882f40de635e785e26570f3733440de79021ee1a16153fe95c2bc7a77c3c14",
+      "status": "verified"
+    },
+    {
+      "entry": "#!/usr/bin/env bash",
+      "path": "scripts/verify.sh",
+      "scope": "native checked entrypoint",
+      "sha256": "d7239b6b3d10c52f94c7d75b6cfd0ec07069e6295b645d4dfce48ab67cd4790f",
+      "status": "verified"
+    },
+    {
+      "entry": "#!/usr/bin/env python3",
+      "path": "skills/phi9t-land/scripts/land.py",
+      "scope": "native checked entrypoint",
+      "sha256": "d143b8a7d7596445363d9fd654ae8d7352f44c29e2872a76580d7030dccbd823",
+      "status": "verified"
+    },
+    {
+      "entry": "#!/usr/bin/env bash",
+      "path": "skills/phi9t-pocock/engineering/diagnosing-bugs/scripts/hitl-loop.template.sh",
+      "scope": "vendored helper/template",
+      "sha256": "35103539fc36873eea36074769ad454f9379d6fc8b2dc0e26ce987fd3bfe5503",
+      "status": "not run"
+    },
+    {
+      "entry": "#!/usr/bin/env bun",
+      "path": "skills/phi9t-pstack/poteto-mode/scripts/watch-pr/watch-pr",
+      "scope": "vendored helper/template",
+      "sha256": "d955603be6cc0e8b8ffcec722f635192b2261410b1f2929abea94480e47eb5d4",
+      "status": "not run"
+    },
+    {
+      "entry": "#!/usr/bin/env bash",
+      "path": "skills/phi9t-pstack/poteto-mode/scripts/worktree-audit.sh",
+      "scope": "vendored helper/template",
+      "sha256": "06be04b38346ded24ce761d373726f98cd9b9737f20ec98214e88b5f08f521b8",
+      "status": "not run"
+    },
+    {
+      "entry": "#!/usr/bin/env bash",
+      "path": "skills/phi9t-pstack/show-me-your-work/scripts/log.sh",
+      "scope": "vendored helper/template",
+      "sha256": "a65a4bc5fb7cdeadbdb7b7ff1ca4682f4d9c42420942b2977cd17b46c4ac338e",
+      "status": "not run"
+    },
+    {
+      "entry": "bun test watch-pr",
+      "path": "skills/phi9t-pstack/poteto-mode/scripts/package.json#scripts/test",
+      "scope": "vendored test/typecheck command",
+      "status": "not run"
+    },
+    {
+      "entry": "tsc --project watch-pr/tsconfig.json --noEmit --strict",
+      "path": "skills/phi9t-pstack/poteto-mode/scripts/package.json#scripts/typecheck",
+      "scope": "vendored test/typecheck command",
+      "status": "not run"
+    },
+    {
+      "path": "skills/phi9t-pstack/poteto-mode/scripts/bootstrap.ts",
+      "scope": "vendored runtime dependency bootstrap library",
+      "sha256": "ccd2ed08fd9da9d0d942e5f2491cfc74bb92d8a08fa51755e0da1ac8de287361",
+      "status": "not run"
+    }
+  ],
+  "raw_evidence": "Retained privately under the task-owned run root; public record excludes local paths and profile contents.",
+  "release": {
+    "archive_sha256": "6b8e5f77c62b9ed89b6c22182fd61831b1af5881bd33bd9cd9b0f6d5fcedb689",
+    "audit_source": "8e9b6e15ae5dcb0d085ac85dd54b0148828f0ddc",
+    "cleanup": "Upgrade agent restored; private archives, evidence and fixture repositories retained.",
+    "commands": 18,
+    "complete_catalog_upgrade_and_rollback": true,
+    "frozen_release_source": "3e82d90d6ed7992793451f8a1982b4ee760c4020",
+    "release_inputs_identical": true,
+    "reproducible_builds": 2,
+    "status": "verified",
+    "test_only_successor_version": "0.1.0-rc.7001"
+  },
+  "remote_integrity": {
+    "all_recorded_hashes_equal": true,
+    "assets": 6,
+    "new_publication": false,
+    "release_source": "3e82d90d6ed7992793451f8a1982b4ee760c4020",
+    "status": "verified"
+  },
+  "runtime_trust_cleanup": {
+    "changed_file": "TRAE user configuration",
+    "exact_original_bytes_and_mode_restored": true,
+    "other_config_edits": false,
+    "run_owned_inserted_lines": 3
+  },
+  "schema": 1,
+  "source_gate": {
+    "fresh_locked_environment": true,
+    "outside_cwd_status": "passed",
+    "outside_cwd_tests": 69,
+    "status": "passed",
+    "tests": 69
+  },
+  "supplemental_claude_discovery": {
+    "inference_trial": false,
+    "package_commands": 17,
+    "version": "2.1.327"
+  },
+  "surfaces": [
+    {
+      "remaining": "67 other nested upstream methods unrun in both contexts; Codex benchmark unrun; no general productivity/quality claim",
+      "status": "not run",
+      "surface": "Engineering methods",
+      "verified_cases": "18 guided entrypoint trials in Codex; 19 in TRAE, including an inconclusive benchmark decision"
+    },
+    {
+      "remaining": "autonomous trigger/selection quality not tested",
+      "scope": "guided scout/research/prototype/design/codify/verify/land outputs on actual historical failure",
+      "status": "verified",
+      "surface": "Routing and composition"
+    },
+    {
+      "scope": "fresh source suite; complete catalog byte/mode comparison; 19 manual operations; global release installs read-verified without updating",
+      "status": "verified",
+      "surface": "Installer"
+    },
+    {
+      "scope": "frozen rc.7 input equality, two reproducible builds, actual qualification, damage/collision refusals and full-catalog upgrade/rollback",
+      "status": "verified",
+      "surface": "Release"
+    },
+    {
+      "scope": "direct/queued/refusal/recovery source tests and actual native fixture landings with externally pinned checks",
+      "status": "verified",
+      "surface": "Local landing"
+    },
+    {
+      "scope": "owned historical candidates repaired and delivered to fixture mainlines; unrelated real-repository research preserved; evidence follows the existing real-repository landing lane",
+      "status": "verified",
+      "surface": "Salvage and actual integration"
+    },
+    {
+      "scope": "fresh uv sync/repeat; format/lint/types/shell/source checks; 69 tests from source root and an outside-cwd copied source; stale-lock/style controls",
+      "status": "verified",
+      "surface": "Source development"
+    },
+    {
+      "scope": "absent/install/all 86 exact project entrypoints enabled/restore/absent with fresh app-server processes",
+      "status": "verified",
+      "surface": "Codex discovery"
+    },
+    {
+      "remaining": "25 disabled; discovery-only skills.config=[] did not establish all-enabled configuration; persistent profile retained",
+      "status": "blocked",
+      "surface": "TRAE discovery",
+      "verified_cases": "absent/install/all 86 registered at exact project paths/restore/absent; 61 enabled under loaded profile"
+    },
+    {
+      "remaining": "Linux/Windows and vendored Bun/shell/template tools not run",
+      "scope": "macOS arm64; managed Python 3.13.15, uv 0.7.8 and admitted native source entrypoints",
+      "status": "verified",
+      "surface": "Execution and portability"
+    },
+    {
+      "scope": "fresh downloads of six existing rc.7 assets match recorded hashes; no new publication or global update",
+      "status": "verified",
+      "surface": "Distribution and promotion"
+    }
+  ],
+  "top_level_packages": 17,
+  "vendor_control": {
+    "current_implementation": "all six independent cases passed",
+    "faults": [
+      "readonly live-package parent",
+      "immutable manifest"
+    ],
+    "historical_bad_implementation": "three destructive-refusal failures correctly detected"
+  }
+}

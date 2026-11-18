@@ -1,0 +1,87 @@
+entrypoint	name	source_sha256	codex_method_trial	trae_method_trial	codex_registration	trae_registration
+skills/phi9t/SKILL.md	phi9t	03d1a4cabe97f55b2f3e67e9a3d7bee6085f49e5d5603f6389f39401fa68f66b	verified guided trial	verified guided trial	verified; enabled	verified; enabled
+skills/phi9t-benchmark/SKILL.md	phi9t-benchmark	754c12c69515010c33cb608d4a3308539af2a83a5433d5e705b203f58b03d57f	not run	verified method; performance result inconclusive	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-bootstrap/SKILL.md	phi9t-bootstrap	b7b8db7208a7a30aa32972213330240c549a9d4e08080300389fd958532d5c5e	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-codify/SKILL.md	phi9t-codify	9ee0962305825f843abc4b989c028c0d55e0050df358537096a5ea43567ac31d	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-correct/SKILL.md	phi9t-correct	4aa1b5feb25cb124febc69c4a795d8bb3c457d303551bf82e6f7c08eaf013f02	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-debug/SKILL.md	phi9t-debug	fa95b99f3916b31e4290cdd13f77413b605ed50df9df8d4c853254545f51d117	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-design/SKILL.md	phi9t-design	2144c5a06e5d8194b4ddbbb874220cae8089ec0a43d741b94cc2499ddb84fa35	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-explain/SKILL.md	phi9t-explain	6e46f64d0831cf0372cd1fcc1250be2d30df4b3b666c45858858c9ffa2007415	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-land/SKILL.md	phi9t-land	3e3604c376d642bd1432e29fda9fb04b6d071a7183e631cf131a7abcf50b72f7	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/SKILL.md	phi9t-pocock	aa6fb6cabd21beef2fbfb789b7c9e7ec9169b03bd2126bf95a60a6601ba9809f	verified guided trial	verified guided trial	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/ask-matt/SKILL.md	ask-matt	1371f5ce005de0992a44b137748bfb960a56948aa9871b405fe9d90b24332e3c	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/code-review/SKILL.md	code-review	9c921a8d88138a41401d8897ca1bb852088ab1b7b605cdd04edc13e3e8aab6dd	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/engineering/codebase-design/SKILL.md	codebase-design	2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/engineering/diagnosing-bugs/SKILL.md	diagnosing-bugs	849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/engineering/domain-modeling/SKILL.md	domain-modeling	7b925d7b1e341a2eeae33ad68a8a8c0ab889a38ddd22a7598e4c240e5a7556a3	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/engineering/grill-with-docs/SKILL.md	grill-with-docs	7de372c13488f1ee96cc11cd8907b56b6809cc93eef776eeddd37de6b6cbe3fe	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/implement/SKILL.md	implement	483bdc4ccf4ac31d86ac7beeaa0d0db80313e71e120bb8c59b3196ae5decd53d	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/implement-spec/SKILL.md	implement-spec	1993a473cec40ac85d081c112cdffdc63ec3267c2e412055ad09e013a2f623d1	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/improve-codebase-architecture/SKILL.md	improve-codebase-architecture	35b03a3db61e0f5aa333ea59b54963e45a3d2ace6649b2ef4f9576603e2582a6	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/pr/SKILL.md	pr	ab63f1cf78647389edcd386c9427c5dfca27ed2836930c24773ffee834c19bcd	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/engineering/prototype/SKILL.md	prototype	714de632d116bb73f65cdb5a882db15b9369a6713b9a47c0fad827848f0bfbe3	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/engineering/research/SKILL.md	research	1f629e18ab899412683bc6a1c4efb4339999e27c2fdac328f26ee10a8c031d33	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/engineering/retro/SKILL.md	retro	33fbc28568e3146f20fd908b12998bc0ab30aa4f4c87288199a40793efa94696	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/setup-matt-pocock-skills/SKILL.md	setup-matt-pocock-skills	b01e05bfe8c323171275c6ceec78b12f1bd4c62dfd26c2cfe8be806d3883f1ed	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/to-spec/SKILL.md	to-spec	43ad9cf318e5e7d3d1fa360253a37021796dc87a0c2e595ad262661a10f85088	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/to-tickets/SKILL.md	to-tickets	56ec23c5b2782785d4e65bff9e315b6d3aeb4ef977c174a219e99489fada1995	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/triage/SKILL.md	triage	917b0baf74be583e74f110857ed45df2766617f75c00baf61fd136d7af515edf	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/wayfinder/SKILL.md	wayfinder	0c9fa96791aebf3b7d654cf35c6aadde97d81f57c17b07d13b27c14d9c46561f	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/engineering/wizard/SKILL.md	wizard	bdf31d48211ea559878f95a4f344aeabf8d85897488ba564382bab0b000daac1	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/productivity/grill-me/SKILL.md	grill-me	caaf8b8de1684f96e26b28f3c29189db5c89cce4b73e1c93d86164f66ef88637	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/productivity/grilling/SKILL.md	grilling	a146842ed93ca43d833550fa9adf02e58cb63c83fea9d4b4522995b82242d4e2	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pocock/productivity/handoff/SKILL.md	handoff	4cbb043950dad2ffd3662ff1a5a0b51ae676004b5cae10e3787e8ee7a4ee69d3	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/productivity/teach/SKILL.md	teach	550482c2d674b085c9043b87bfdc14a8f2ec453c736119e7fcbb1e9332bffeba	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/productivity/to-questionnaire/SKILL.md	to-questionnaire	b5eb929842ee0e93d867c5e906d183d350f2f2d149eaeaa86967d94d8eda1d3b	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/productivity/wait-what/SKILL.md	wait-what	d961bb37defd975c539427edb8f450cdbccdcdd552e213c1ece46676a7970905	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pocock/productivity/writing-for-agents/SKILL.md	writing-for-agents	551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-prototype/SKILL.md	phi9t-prototype	7e9f3393ea4979aeae9407d0f450cba703b8c0ab2f80ed74c068bcde843fbd43	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pstack/SKILL.md	phi9t-pstack	adcdf7b11228dfe9ae298aad39606d270544da908cc2fc391b37c4b26af45693	verified guided trial	verified guided trial	verified; enabled	verified; enabled
+skills/phi9t-pstack/architect/SKILL.md	architect	aea83d7aa109eb73402182701b14c289844663ad9c8f959fedbef2df66787ce0	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/arena/SKILL.md	arena	04f79ee8239251bc0c8a9e92f895ebe7bff42e785a5f6ef8ed2dc34dae18e85d	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/benchmark-checklist/SKILL.md	benchmark-checklist	5efd79495e3eebf3b53814861330fe812458212958f8f009492e866c329161f6	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/correct/SKILL.md	correct	e347045d00c967a0b831ef883cc6ac79d21329aa10b5968637df95de7febf0ba	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/create-verification-skill/SKILL.md	create-verification-skill	b5a1f6fdea50a30e868f869c0d09184e901c6a0cd833a12a45ca1296fce81bde	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/figure-it-out/SKILL.md	figure-it-out	30693f2510b111128a6bae0d0ac35f97d972a30c0b84364dc87290b9fdc3b699	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/how/SKILL.md	how	23d5cc79a449b9838242e7af5563aa8a4f0417bab136bbcc054b4bebc7284680	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/in-your-own-words/SKILL.md	in-your-own-words	fa8ba74e27d7be371dc270ec78bbf816411477d0dfab185356c861ac8dd413ad	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/interrogate/SKILL.md	interrogate	3f3c2e9b8cf6b180dba9f32a4aff85e5691b09805232468e37a0ba45437a9984	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/maintain-verification-skill/SKILL.md	maintain-verification-skill	515c0eaa054b3f6be1b1fb06f2c2f173c80fddb58bbcac57576f89c479bc68e8	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/no-comments/SKILL.md	no-comments	054a46f2662c725add02d9e0440d8dcb4351f3bd0afcf797acc22a501b527b54	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/poteto-mode/SKILL.md	poteto-mode	67fd2c54fd25ebfae1e46db62c4b2e54f806a7ea9dfb6c83922de37e9b9635ea	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-attack-the-premise/SKILL.md	principle-attack-the-premise	831e916c540f4b6b720b7472aeea6e6ef93996655e36cc2517221f6f2081b480	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-boundary-discipline/SKILL.md	principle-boundary-discipline	c02c26cca3906bfd57829535f8fa7ee9e00df037b4dbb24e5f85ec9e12710b48	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-build-the-lever/SKILL.md	principle-build-the-lever	753d81cf9ca2a4e9d1f057429f0c63c9c622e6022dd877ec97ec15f442076aac	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-encode-lessons-in-structure/SKILL.md	principle-encode-lessons-in-structure	228963799189f481827d6f28065f278bc2008ffa37030b1234cbd5814d36b9e9	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-exhaust-the-design-space/SKILL.md	principle-exhaust-the-design-space	2de83d99f93f60ec6313455b0bc9aa9f0bfb93dd59f414f403691322db00d4db	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-experience-first/SKILL.md	principle-experience-first	58903529d733b1c1a7c9ccf127d45ef3c7d0d9f0b81164a4dc6b80efe6f2912b	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-explain-the-number/SKILL.md	principle-explain-the-number	e6a3f00991f4949cf18a0b5c77dd3126ca4402b8553f88c9c7905e577512676e	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-fix-root-causes/SKILL.md	principle-fix-root-causes	79afd7e67d8951203231f6f1ccfc7b4a1f30d8d6cdb68e92755c80012414dbeb	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-foundational-thinking/SKILL.md	principle-foundational-thinking	5c63eecf4b83ea5a99eda7a95a96cac0929d2dce7393d7089c83917bc12cf820	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-guard-the-context-window/SKILL.md	principle-guard-the-context-window	af0b9dd70b43628ce4a59a4d332e9d9ad055084e460f430e7a757495c627e81a	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-laziness-protocol/SKILL.md	principle-laziness-protocol	1be6e7a435f26a75a76eb848b9c3d611b9977d0f5822361753244da25ca3ca45	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-make-operations-idempotent/SKILL.md	principle-make-operations-idempotent	76ad0a99b6ff2a05a159accfeee48412d62f62774eb8d05bbff26a1f3aa3eab5	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-migrate-callers-then-delete-legacy-apis/SKILL.md	principle-migrate-callers-then-delete-legacy-apis	580ad9bb1a0994ecb924321ba49efc38a2f85c64e22c76fb133f57a78272a2e6	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-minimize-reader-load/SKILL.md	principle-minimize-reader-load	22d27deffb0a3726858d0d4b02d71acd4a3eb4d44e218bc89b66e49dc9823937	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-model-the-domain/SKILL.md	principle-model-the-domain	97c6214dc6a18b93177dda6429185a8640878b36ddee6ec9400c23a0eb9be2d8	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-never-block-on-the-human/SKILL.md	principle-never-block-on-the-human	05030a7a083c337676f793881b4e93cd218e8f1dd676529f56e6ac1d3efb8d1f	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-outcome-oriented-execution/SKILL.md	principle-outcome-oriented-execution	10eb91633aa570355ba4bb37088fcade2b22e498df7a58edc749e65bc5a78e2d	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-prove-it-works/SKILL.md	principle-prove-it-works	3d6c482e341974cfcb8d19ebf66fb1d4274d8673af35e36d3c231a6aa9e03f25	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-redesign-from-first-principles/SKILL.md	principle-redesign-from-first-principles	170e0a658783e43fee8ec5a8c2422a4abb8f69cef621dd1819a95910b8207034	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-separate-before-serializing-shared-state/SKILL.md	principle-separate-before-serializing-shared-state	2e5625d686b657e0b607c329fd8043bf50261b808239308fe4c6776e2817e95a	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-sequence-verifiable-units/SKILL.md	principle-sequence-verifiable-units	ab0cc331cf317c07bb0ed6dd13ee9f618338b36e4e851521977bc5c4a8d429e1	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-subtract-before-you-add/SKILL.md	principle-subtract-before-you-add	8c93bb9d1a7f38e2ef37655d93f0e790fa59903105af3d500cc8a663ebe45f3f	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-test-behavior-not-implementation/SKILL.md	principle-test-behavior-not-implementation	42afc1a2c7176363b6410cfde06a9fd3e96f5022ba86bdb8de4838ad65c2442d	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/principle-type-system-discipline/SKILL.md	principle-type-system-discipline	9cd1ce345bc9d666c73c64c89c89164217b659aa4c4dde5600cbbe6f6e775461	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/reflect/SKILL.md	reflect	6f6952f91514dc86257830da93a446c732a1af906f6acd5e5783dc587a29031e	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/show-me-your-work/SKILL.md	show-me-your-work	ec29326ac20515f2941198205bec615320a55b21659692e19650530dbf217bde	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/swarm/SKILL.md	swarm	8558089df5320e4ddf61126ca3d638404341584c8307dd6d20f8984e5ae3bbd1	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/tdd/SKILL.md	tdd	eeb868e2dfebee528d730a67d7b17498fac4bb85dec2e38bc5c5176aca4d5d2f	not run	not run	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-pstack/technical-writing/SKILL.md	technical-writing	0a620885599cdde5a0a31fa39878144c10f61c894b56bf4a9ff779496e718b14	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/unslop/SKILL.md	unslop	2b823fd069e031c1420180be8e0d4f5e2fd25bf2c428049e5c835c59a489b5e0	not run	not run	verified; enabled	verified; enabled
+skills/phi9t-pstack/why/SKILL.md	why	6b65b3180f1f1bd3b696d7933daf900747410c82931d220a3f57a98addb1c0fd	verified guided trial	verified guided trial	verified; enabled	verified; enabled
+skills/phi9t-research/SKILL.md	phi9t-research	9a500558408f608e5e82817df77f3f9d645a7ced91b056beb65c199a51ffa49f	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-review/SKILL.md	phi9t-review	c5b8ccd6f75e6b5ccbf247b0c7173f0cedf18db50da9dab32e28d0d1fe9a1022	verified self-review plus parent assessment	verified self-review plus parent assessment	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-scout/SKILL.md	phi9t-scout	1c3249105d5df582bbba2b810a39f17053abaa6f6a1a0a130a2e8b0044b1c811	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-understand/SKILL.md	phi9t-understand	345ef968f57422890a80d355824cb2af6fcc06ff8f53ef5f9c73b7f615c9d97a	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
+skills/phi9t-verify/SKILL.md	phi9t-verify	739c87baff1c751721c66019581208143488c74f3cb66ce9c201adc3511eefa0	verified guided trial	verified guided trial	verified; enabled	verified; disabled by loaded configuration
