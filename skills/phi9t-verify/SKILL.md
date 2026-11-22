@@ -44,7 +44,10 @@ early signals and the missing end-to-end proof; keep acceptance unverified.
 
 An end-to-end pass establishes the exercised behavior under the observed
 conditions. It does not prove all inputs, environments or future runs. Keep the
-acceptance claim within that scope.
+acceptance claim within that scope. When a deliverable supports distinct
+packaging/input paths or runtime backends, a pass on one path qualifies only
+that path; exercise each supported path end-to-end or explicitly record
+unexercised paths as coverage gaps.
 
 Choose the qualified execution path using the shared
 [execution defaults](../phi9t/references/architecture.md#2-insula-execution).
@@ -61,11 +64,14 @@ substitute for the behavior it does not exercise.
 
 Retain commands, source/runtime identity, inputs, exits, observed outputs and
 coverage gaps in the target's existing evidence location. Keep evidence after
-cleanup. Confirm run-owned processes and fixtures are accounted for. Report
-verified, failed, blocked or inconclusive as appropriate; a partial pass stays
-partial. Historical evidence identifies an earlier result. Reassess its
-applicability when relevant code, dependencies, configuration or assumptions
-change; an unrelated edit need not invalidate every previous observation.
+cleanup. Before creating remote test artifacts, check both free bytes and free
+inodes on target scratch mounts and bound remote probes with explicit timeouts.
+Confirm run-owned processes, accelerator memory and fixtures are accounted for,
+unsealing read-only artifacts before teardown. Report verified, failed, blocked
+or inconclusive as appropriate; a partial pass stays partial. Historical
+evidence identifies an earlier result. Reassess its applicability when relevant
+code, dependencies, configuration or assumptions change; an unrelated edit need
+not invalidate every previous observation.
 
 For maintaining an existing packet, read [maintenance](references/maintenance.md).
 For a repository without a usable path, use [bootstrap](../phi9t-bootstrap/SKILL.md).

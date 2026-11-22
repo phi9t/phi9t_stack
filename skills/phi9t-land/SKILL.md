@@ -70,7 +70,12 @@ Fast-forward mainline through its landing tool or `git merge --ff-only` in a
 clean, appropriately owned integration checkout. Serialize destination changes.
 If mainline moves, refresh, rebase and reverify before retrying. Never force
 mainline or bypass failed gates. Push only when publication is authorized;
-local landing and remote publication are distinct outcomes.
+local landing and remote publication are distinct outcomes. Before the first
+push to a newly created or external remote (especially after a repository
+split), check `git config user.name` and `user.email` against the target remote
+identity, scan tracked files for sibling-repo or internal leaks, and confirm
+with the user whether inherited history should be preserved or replaced with a
+clean root commit.
 
 ## Close the delivery loop
 
