@@ -85,9 +85,10 @@ Allow every other destination, including managed aliases and DNS names,
 and allow `armada ssh …` and `git` transports. The replacement text points to
 `armada ssh <alias>` and `armada list`.
 
-**R3 no sleep polling.** Deny `sleep N` with N ≥ 5 in a compound command or
-loop, and deny `while` or `until` loops containing `sleep`. The replacement
-is `job wait <id>`. A bare `sleep` under 5 seconds is allowed.
+**R3 no sleep polling.** Deny any `sleep` of 5 seconds or more, standalone
+or compound (repeated standalone sleeps were a mined polling pattern), and
+any `while` or `until` loop containing `sleep`. The replacement is
+`job wait <id>`. A `sleep` under 5 seconds outside a loop is allowed.
 
 ### Acceptance
 
