@@ -1,6 +1,6 @@
 # Install guards with human approval; delete superseded prose
 
-Status: in-progress
+Status: resolved
 
 Spec: `../spec.md`, Unit 1 acceptance. Depends on 01 and 02.
 
