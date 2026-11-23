@@ -49,7 +49,7 @@ def desired(data: dict, matcher: str, command: str, install: bool) -> dict:
 
 
 def render(data: dict) -> str:
-    return json.dumps(data, indent=2) + "\n"
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
 def atomic_write(path: Path, text: str) -> None:

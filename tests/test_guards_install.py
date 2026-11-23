@@ -26,13 +26,16 @@ class GuardInstallTests(unittest.TestCase):
         claude.parent.mkdir(parents=True)
         self.original_claude = {
             "model": "opus",
+            "note": "keeps non-ASCII text — as written",
             "hooks": {
                 "SubagentStart": [
                     {"matcher": "x", "hooks": [{"type": "command", "command": "y"}]}
                 ]
             },
         }
-        claude.write_text(json.dumps(self.original_claude, indent=2) + "\n")
+        claude.write_text(
+            json.dumps(self.original_claude, indent=2, ensure_ascii=False) + "\n"
+        )
 
     def guards(self, *args):
         return subprocess.run(
@@ -79,6 +82,12 @@ class GuardInstallTests(unittest.TestCase):
             self.original_claude["hooks"]["SubagentStart"],
         )
         self.assertTrue(list(self.home.glob(".claude/settings.json.phi9t-guard-*.bak")))
+
+    def test_apply_only_adds_lines(self):
+        before = (self.home / FILES["claude"]).read_text().splitlines()
+        self.guards("apply")
+        after = (self.home / FILES["claude"]).read_text().splitlines()
+        self.assertEqual([line for line in before if line not in after], [])
 
     def test_apply_is_idempotent(self):
         self.guards("apply")
