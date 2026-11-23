@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Decide whether an agent may run a shell command. Never runs it.
 
-Reads {"tool", "command", "cwd"} (or a Claude Code hook payload) as JSON on stdin. Exit 0 allows; exit 2
+Reads {"tool", "command", "cwd"} or a Claude Code, TRAE CLI or Codex
+PreToolUse hook payload as JSON on stdin. Exit 0 allows; exit 2
 denies with "<rule>: <reason>" on stderr. POSIX, Python 3.9+, stdlib only.
 """
 
@@ -247,14 +248,17 @@ def main() -> int:
         return 64
     try:
         payload = json.load(sys.stdin)
-        # Claude Code hooks nest the command under tool_input.
-        command = (
-            payload["tool_input"]["command"]
-            if "tool_input" in payload
-            else payload["command"]
-        )
+        if "tool_input" in payload:
+            # Claude Code, TRAE CLI and Codex hooks: other tools carry no command.
+            command = payload["tool_input"].get("command")
+            if command is None:
+                return 0
+        else:
+            command = payload["command"]
+        if isinstance(command, list) and all(isinstance(a, str) for a in command):
+            command = shlex.join(command)
         if not isinstance(command, str):
-            raise TypeError("command must be a string")
+            raise TypeError("command must be a string or argv list")
     except (ValueError, KeyError, TypeError) as error:
         print(f"G0: malformed guard input ({error})", file=sys.stderr)
         return 2

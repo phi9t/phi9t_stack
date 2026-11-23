@@ -131,6 +131,28 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertTrue(result.stderr.startswith("R1:"), result.stderr)
 
+    def hook(self, payload):
+        return subprocess.run(
+            [sys.executable, str(CLI), "check"],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_hook_payload_for_another_tool_is_allowed(self):
+        result = self.hook({"tool_name": "Read", "tool_input": {"file_path": "/x"}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_hook_payload_with_argv_list_is_checked(self):
+        payload = {
+            "tool_name": "shell",
+            "tool_input": {"command": ["bash", "-lc", "git push origin main"]},
+        }
+        result = self.hook(payload)
+        self.assertEqual(result.returncode, 2)
+        self.assertTrue(result.stderr.startswith("R1:"), result.stderr)
+
     def test_rejects_malformed_input(self):
         result = subprocess.run(
             [sys.executable, str(CLI), "check"],

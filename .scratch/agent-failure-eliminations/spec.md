@@ -47,11 +47,11 @@ allow. It exits 2 to deny and prints one line to stderr: the rule ID, the
 reason, and the replacement command. It never runs the command. It uses only
 the standard library and needs no network.
 
-The Claude Code PreToolUse hook (matcher `Bash`) and the TRAE CLI
-`pre_tool_use` hook adapt their native payloads to this input. Codex gets
-equivalent `prefix_rule(..., decision="forbidden")` entries, with `match` and
-`not_match` examples, as a best-effort layer. Codex sees only argv prefixes,
-so its coverage is reported separately.
+Claude Code, TRAE CLI (`~/.trae/cli/hooks.json`) and Codex
+(`~/.codex/hooks.json`) share one PreToolUse hook format and one payload
+shape: `{tool_name, tool_input: {command}}`. The guard reads that payload
+directly. A payload without a command comes from another tool and is allowed.
+A command given as an argv list is joined before parsing.
 
 ### Parsing
 
@@ -103,12 +103,10 @@ any `while` or `until` loop containing `sleep`. The replacement is
 - Hook trials in a real Claude Code session and a real TRAE CLI session show
   a denied command never runs, with its stderr shown to the agent, and an
   allowed command running unchanged.
-- The Codex `prefix_rule` file loads, and its `match`/`not_match` examples
-  pass when TRAE or Codex loads the policy.
 - Installation is a separate step that needs human approval, because it
-  changes runtime permissions. `scripts/stack.py` prints the exact hook and
-  rule diff (`--dry-run`) and applies it only with `--apply-guards`. It backs
-  up each file it edits. Uninstall restores the backups byte for byte.
+  changes runtime permissions. `scripts/guards.py plan` prints the exact diff,
+  `apply` backs up and edits each hook file idempotently, and `uninstall`
+  removes exactly the guard entries.
 - AGENTS.md drops the prose landing and SSH warnings that the guard enforces.
 
 ## Unit 2: `job`, durable background work
@@ -196,7 +194,8 @@ probe read <path> [--lines A:B] [--max-bytes N]
 ```
 
 - Output is JSON Lines, one object per path or match.
-- States are `file`, `dir`, `absent`, `found`, `none` and `error`.
+- States are `file`, `dir`, `absent`, `binary`, `match` (one per search
+  hit), `found`/`none` (the search summary) and `error`.
 - Expected absence and no matches exit 0. Only `error` exits 2, so a probe
   batch cannot be read as a tool failure.
 - `search` uses `rg --json` when present and falls back to Python. It caps

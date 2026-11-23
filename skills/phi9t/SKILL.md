@@ -67,6 +67,13 @@ Keep every delivery unit independently checkable. Coding tasks finish through
 [mainline landing](../phi9t-land/SKILL.md); a ready branch or queue entry does
 not complete delivery. Preserve exact candidates and blockers until landed.
 
+For work that outlives one tool call, start it with
+[`job run <id> -- <cmd>`](scripts/job.py) and block on `job wait <id>` instead
+of sleeping and rereading logs. For file existence, search and bounded reads,
+use [`probe`](scripts/probe.py); absent paths and empty searches are data, not
+failures. [`guard.py`](scripts/guard.py) is the pre-execution hook that denies
+pushing a default branch by name, raw-address SSH and sleep polling.
+
 Runtime details belong in [Codex](references/codex.md) or
 [TRAE CLI](references/traecli.md). Read the relevant adapter when selecting tools,
 not for ordinary engineering decisions. For unavailable tools, use an equivalent
