@@ -22,6 +22,7 @@ LOOPS = {"while", "until"}
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # Substitutions run even inside double quotes, which shlex keeps as one word.
 SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 FULL_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 DEFAULT_BRANCHES = {"main", "master", "refs/heads/main", "refs/heads/master"}
 GIT_OPTIONS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
@@ -44,10 +45,43 @@ class Deny(NamedTuple):
     reason: str
 
 
+def split_heredocs(script: str) -> tuple[str, list[str]]:
+    """Separate heredoc bodies from the command text.
+
+    Bodies are data, never commands. Only unquoted bodies expand `$(...)` and
+    backticks, so those are returned for substitution scanning.
+    """
+    code: list[str] = []
+    expanded: list[str] = []
+    pending: list[tuple[str, bool, bool]] = []
+    body: list[str] = []
+    for line in script.split("\n"):
+        if pending:
+            delimiter, dash, quoted = pending[0]
+            if (line.lstrip("\t") if dash else line) == delimiter:
+                if not quoted:
+                    expanded.append("\n".join(body))
+                pending.pop(0)
+                body = []
+            else:
+                body.append(line)
+            continue
+        code.append(line)
+        for match in HEREDOC.finditer(line):
+            pending.append(
+                (match.group(3), match.group(1) == "-", bool(match.group(2)))
+            )
+    if pending and not pending[0][2]:
+        expanded.append("\n".join(body))
+    return "\n".join(code), expanded
+
+
 def simple_commands(script: str) -> Iterator[list[str]]:
     """Yield every simple command, recursing into `sh -c` style scripts."""
-    for match in SUBSTITUTION.finditer(script):
-        yield from simple_commands(match.group(1) or match.group(2) or "")
+    script, bodies = split_heredocs(script)
+    for text in (script, *bodies):
+        for match in SUBSTITUTION.finditer(text):
+            yield from simple_commands(match.group(1) or match.group(2) or "")
     lexer = shlex.shlex(script.replace("\n", " ; "), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     argv: list[str] = []

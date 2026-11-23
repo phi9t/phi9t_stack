@@ -60,6 +60,14 @@ DENY = {
     "long sleep then read": ("sleep 45 && tail -5 run.log", "R3"),
     "standalone long sleep": ("sleep 30", "R3"),
     "minute sleep": ("sleep 1m", "R3"),
+    "unquoted heredoc substitution runs": (
+        "cat > notes.md <<EOF\n$(git push origin main)\nEOF",
+        "R1",
+    ),
+    "command after a heredoc": (
+        "cat > notes.md <<'EOF'\nplain text\nEOF\ngit push origin main",
+        "R1",
+    ),
 }
 
 ALLOW = {
@@ -83,6 +91,11 @@ ALLOW = {
     "fractional sleep": "sleep 0.5 && echo ok",
     "echo the word while": "echo while sleep 30",
     "ip in a curl url": "curl -s http://10.0.0.1:8080/health",
+    "quoted heredoc with markdown backticks": (
+        "python3 - <<'EOF'\nnote = 'was blocked: `git push origin main` (R1)'\nEOF"
+    ),
+    "unquoted heredoc body text": "cat > notes.md <<EOF\ngit push origin main\nsleep 60\nEOF",
+    "dash heredoc with tabs": "cat <<-'END'\n\tssh 10.0.0.1\n\tEND",
 }
 
 

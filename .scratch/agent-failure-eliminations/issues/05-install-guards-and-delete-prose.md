@@ -31,13 +31,24 @@ The guard reads all three payload shapes:
 - a payload with no command (another tool) is allowed;
 - an argv list is joined before parsing.
 
-`tests/test_guards_install.py` (6 tests) passed on Forge IDE.
+`tests/test_guards_install.py` (7 tests) passed on Forge IDE.
 
-Remaining:
+The operator installed it on 2026-11-23 (`guards.py apply`).
 
-- install the stack so the guard exists at
-  `~/.agents/skills/phi9t/scripts/guard.py`, then run `apply`;
-- a TRAE deny trial (a TRAE backend stall blocked it on 2026-11-22);
-- a Codex trial;
-- the TRAE hook trust prompt;
-- deleting the superseded prose.
+- **Claude Code:** live in the installing session.
+  - A push of `main` by name was blocked with R1; a push naming the full SHA
+    ran.
+  - Its first day also exposed a false positive. Markdown backticks inside a
+    quoted heredoc body were read as command substitution. Heredoc bodies are
+    now data: only unquoted bodies are scanned for `$(...)` and backticks.
+    Five table cases cover this.
+- **Codex 0.169:** skips an untrusted hook in `codex exec`. With trust
+  bypassed for one invocation, PreToolUse blocked the push and the scratch
+  remote did not move.
+- **TRAE CLI:** reads the file and needs the same trust. Its deny trial is
+  still blocked by a backend stall: turns start and never get a response.
+- **Prose:** Armada `976b5d3b` removed the AGENTS.md landing warning that the
+  guard now enforces. That docs-only change ran `git diff --check` only.
+
+Remaining: the operator trusts the hook in interactive Codex and TRAE
+sessions, then the TRAE deny trial is rerun.
