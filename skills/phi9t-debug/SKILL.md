@@ -17,6 +17,9 @@ retain the result. A useful loop distinguishes the reported failure from another
 nearby error. If reproduction needs unavailable state, name what was tried and
 the specific missing artifact or environment. Continue safe independent analysis.
 
+For SSH failures, use the [remote-access checklist](references/remote-access.md)
+to separate route, hop, authentication and service-health evidence.
+
 Shrink the reproduction while keeping the failure. Rank a few falsifiable
 causes and test the distinguishing prediction, changing one relevant variable
 at a time. For flakes, increase the reproduction rate and record the rate and
