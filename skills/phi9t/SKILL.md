@@ -30,6 +30,7 @@ Choose only the method the current uncertainty calls for:
 |---|---|
 | Explore unfamiliar ground and identify promising leads | [scout](../phi9t-scout/SKILL.md) |
 | Turn an exploratory recipe into production code | [codify](../phi9t-codify/SKILL.md) |
+| Organize and execute a multi-agent mission | [execute](../phi9t-execute/SKILL.md) |
 | Salvage task code and deliver it to mainline | [land](../phi9t-land/SKILL.md) |
 | Understand behavior, ownership or rationale | [understand](../phi9t-understand/SKILL.md) |
 | Write a clear technical explanation for a reader | [explain](../phi9t-explain/SKILL.md) |

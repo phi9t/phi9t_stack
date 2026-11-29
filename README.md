@@ -13,6 +13,7 @@ Ask for `$phi9t` with a task, or select a focused method directly:
 | `phi9t` | Choose the method and carry a task through to evidence |
 | `phi9t-scout` | Explore unfamiliar ground and identify promising leads |
 | `phi9t-codify` | Turn exploratory recipes into maintained production code |
+| `phi9t-execute` | Run an opt-in planner/executor/worker mission and reconcile Codex attempts |
 | `phi9t-land` | Salvage code and land through one guarded direct/queued lane |
 | `phi9t-understand` | Trace behavior, ownership and recorded rationale |
 | `phi9t-explain` | Explain technical behavior in STE-inspired English with restrained Hemingway rhythm |
