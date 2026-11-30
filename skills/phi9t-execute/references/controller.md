@@ -24,9 +24,12 @@ Run from the source checkout, replacing SCRATCH with a private owned path:
 
 Use dispatch TASK --retry only after a known failed, interrupted or rejected
 attempt. A timeout, lost reply or missing thread id is uncertain, not failure.
-Use reconcile ATTEMPT to read the persisted Codex thread after a client restart.
-It never sends a second turn. An unbound thread or an ambiguous/missing turn
-requires operator investigation; do not infer it is safe to retry. A lost
+Confirm the original dispatch process has stopped before running
+`reconcile ATTEMPT`. During the live Workbench trial, a second app-server
+reported an active worker turn as interrupted. The original server later
+completed the turn. Reconciliation reads the persisted thread without sending
+a second turn. An unbound thread or an ambiguous turn requires operator
+investigation before retry. A lost
 verification process also requires operator investigation. No automatic retry
 or cleanup of uncertain effects. Accepted tasks cannot be dispatched again.
 
