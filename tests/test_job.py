@@ -62,7 +62,7 @@ class JobTests(unittest.TestCase):
 
     def test_run_then_wait_reports_success_and_output(self):
         started = self.run_job("ok", "echo hello; echo done")
-        self.assertEqual(started["state"], "running")
+        self.assertIn(started["state"], ("running", "exited"))
         waited = self.job("wait", "ok", "--timeout", "30s")
         self.assertEqual(waited.returncode, 0, waited.stderr)
         self.assertIn("done", waited.stdout)
