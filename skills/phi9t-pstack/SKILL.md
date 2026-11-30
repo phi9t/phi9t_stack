@@ -5,6 +5,9 @@ description: "Apply pstack principles and playbooks when phi9t starts or the use
 
 # phi9t pstack
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people when working through this adapter.
+
 Vendored copy of Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/93b916d4a1e806507e22f4716b352fa91f2b227e/pstack)
 0.15.43 (MIT; see [LICENSE](LICENSE)), pinned in `vendor.json`. The files below are
 unmodified upstream bytes; refresh them with `scripts/vendor.py`, never by editing.

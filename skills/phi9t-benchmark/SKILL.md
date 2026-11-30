@@ -5,6 +5,9 @@ description: "Design or validate a performance comparison. Use for latency, thro
 
 # Measure a decision
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 Select the measurement environment using the shared
 [execution defaults](../phi9t/references/architecture.md#2-insula-execution).
 

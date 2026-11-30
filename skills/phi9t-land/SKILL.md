@@ -5,6 +5,9 @@ description: "Salvage useful task code and deliver it to mainline through verifi
 
 # Land useful work on mainline
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 Coding delivery includes mainline integration. A commit, green branch, review
 packet or queue entry is an intermediate result, not completed delivery. Follow
 [workspace hygiene](../phi9t/references/workspaces.md), repository requirements

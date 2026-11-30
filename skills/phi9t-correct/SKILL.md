@@ -5,6 +5,9 @@ description: "Eliminate a recurring class of agent mistakes. Use when repeated c
 
 # Correct the producing system
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 For an ownership, composition or execution correction, use the shared
 [architectural defaults](../phi9t/references/architecture.md) to select its owner
 and qualified proof path.

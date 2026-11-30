@@ -12,17 +12,14 @@ not establish that the user's problem is solved. Keep this proportionate; a smal
 task needs no purpose template. Read the target's instructions and current state.
 Use its existing tools and owners. Repository policy controls authority and integration.
 
-Use [explain](../phi9t-explain/SKILL.md) when the user asks for an explanation
-and when you report technical findings or decisions from another method. Lead
-with the answer, name the actor and action, and put each condition beside the
-action it controls. Scale the explanation to the question and honor the
-requested format. For a short status update, apply the same principles in one
-or two sentences.
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose you
+write for people, including updates, questions, reports, and documents. Use
+the full explain method when the user asks for an explanation.
 
 Load [phi9t-pstack](../phi9t-pstack/SKILL.md) when `phi9t` starts. Apply the
-pstack principles and playbooks that fit the task. Use explain for the wording
-of technical findings. Follow the user's scope, session permissions, and
-repository policy when a playbook calls for further action.
+pstack principles and playbooks that fit the task. Follow the user's scope,
+session permissions, and repository policy when a playbook calls for further
+action.
 
 For actual changes, follow [Git workspace hygiene](references/workspaces.md):
 trunk/mainline development, task-owned worktrees, prompt integration of small

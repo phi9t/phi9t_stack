@@ -5,6 +5,9 @@ description: "Review a change against its requested behavior and inspect safety 
 
 # Review behavior and consequences
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 For architectural or execution changes, assess the actual contracts against
 the shared [architectural defaults](../phi9t/references/architecture.md).
 

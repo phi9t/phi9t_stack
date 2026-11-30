@@ -5,6 +5,9 @@ description: "Turn an exploratory recipe into production code. Use when scout/pr
 
 # Codify a recipe
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 Scout and prototype can produce scripts, docs, notebooks, command sequences or
 other artifacts. These are recipes: useful expressions of an approach, without
 a required format. Codification turns their useful behavior into a maintained

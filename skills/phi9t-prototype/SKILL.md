@@ -5,6 +5,9 @@ description: "Build a bounded experiment to resolve a design, interface or runti
 
 # Prototype the uncertainty
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 Select execution using the shared
 [architectural defaults](../phi9t/references/architecture.md#2-insula-execution).
 Disposable work retains its Insula or permitted native execution requirements.

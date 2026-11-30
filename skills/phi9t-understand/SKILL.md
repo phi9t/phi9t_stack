@@ -5,6 +5,9 @@ description: "Explain how a subsystem works, locate its owner, or investigate wh
 
 # Understand a system
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 Use the shared [architectural defaults](../phi9t/references/architecture.md)
 when constructing the MTS-level map. Start with programs, CLIs, services,
 exchanged data and execution boundaries, then trace the relevant implementation.

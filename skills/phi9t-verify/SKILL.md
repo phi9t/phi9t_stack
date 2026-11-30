@@ -5,6 +5,9 @@ description: "Verify research claims and inference derivations, exercise task re
 
 # Verify the result
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 Resolve the exact artifact and claims under review. State full coverage or the
 specific claims/journeys selected; list everything left unchecked. Use evidence
 independent of the producer's summary. A separate agent can perform this method

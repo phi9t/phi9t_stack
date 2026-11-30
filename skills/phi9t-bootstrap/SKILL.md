@@ -5,6 +5,9 @@ description: "Bootstrap a repository for agent development or repair a setup age
 
 # Make a repository usable by the next agent
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 Apply the shared [architectural defaults](../phi9t/references/architecture.md)
 to execution selection and the newcomer map. Discover the actual program and
 data contracts and their Insula or permitted native path; extend the target's

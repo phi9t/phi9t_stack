@@ -5,6 +5,9 @@ description: "Explore an unfamiliar area and identify promising leads for furthe
 
 # Scout unfamiliar ground
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 Explore to discover promising leads. Research answers a defined question;
 scouting determines which questions deserve attention. A mission can cover a
 codebase, technical field, ecosystem or collection of existing work.

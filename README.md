@@ -6,10 +6,12 @@ policy. Project instructions remain authoritative.
 
 ## Use
 
-Ask `$phi9t` to explain a behavior or carry out an engineering task. It uses
-`phi9t-explain` to communicate technical findings in plain language. It loads
-`phi9t-pstack` to apply the engineering practices that fit the task. You can
-also ask for an explanation directly.
+Ask `$phi9t` to explain a behavior or carry out an engineering task. All
+phi9t entrypoints use the [default voice](skills/phi9t-explain/SKILL.md#default-voice)
+for prose people will read. It combines ASD-STE100-inspired precision with a
+light Hemingway rhythm. Ask directly for a particular voice or format when
+you need one. `phi9t` loads `phi9t-pstack` for the engineering practices that
+fit the task. You can ask for an explanation directly.
 
 > $phi9t-explain Why can a worker finish before a task is accepted?
 

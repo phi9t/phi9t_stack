@@ -5,6 +5,9 @@ description: "Use when the user asks to organize a multi-agent mission into plan
 
 # Execute a mission
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 The planner owns the objective, evidence, architecture and acceptance contract.
 Delegate scoped read-only scout missions and revise the plan against findings.
 The executor owns decomposition, dependencies, dispatch, reconciliation,

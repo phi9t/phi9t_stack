@@ -5,6 +5,9 @@ description: "Diagnose a broken, failing, flaky or slow behavior, and repair it 
 
 # Debug through a falsifiable loop
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 Before running the reproduction, apply the shared
 [execution defaults](../phi9t/references/architecture.md#2-insula-execution).
 

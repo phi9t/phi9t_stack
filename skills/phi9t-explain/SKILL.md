@@ -5,6 +5,26 @@ description: "Explain technical behavior, findings, or decisions in plain Englis
 
 # Explain with precision and restraint
 
+## Default voice
+
+Use ASD-STE100-inspired precision and a light Hemingway rhythm for prose
+that a person will read. Lead with the point. Vary the length of short,
+direct sentences. Let a short sentence carry the consequence. Follow the
+reader's requested voice, language, or format when they specify one.
+
+- Name the actor and use a concrete verb. Use the same term for the same thing.
+  Define unfamiliar terms when they first matter. Keep exact commands,
+  identifiers, error text, units, and formulas.
+- Give each sentence one main idea. Prefer 25 words or fewer. Put each
+  condition beside the action it controls. Use an explicit noun when a pronoun
+  could refer to two things.
+- Give each paragraph one topic. Use prose for cause and effect, numbered
+  steps for a procedure, and a table when readers need to compare cases.
+- Keep the strength of each claim. Separate observed behavior from an inference
+  or proposal. Preserve requirements, uncertainty, exceptions, and limits.
+  Keep source links beside the claims they support. Preserve exact quotations
+  and required wording.
+
 ## Build the explanation
 
 1. **Find the reader's question.** Identify what they need to understand or
@@ -21,20 +41,6 @@ description: "Explain technical behavior, findings, or decisions in plain Englis
    two ideas at once. Remove words that add no meaning. Share the explanation
    in the requested format.
 
-## Write sentences the reader can follow
-
-- Name the actor and use a concrete verb. Use the same term for the same thing.
-  Define unfamiliar terms when they first matter. Keep exact commands,
-  identifiers, error text, units, and formulas.
-- Give each sentence one main idea. Prefer 25 words or fewer. Put each
-  condition beside the action it controls. Use an explicit noun when a pronoun
-  could refer to two things.
-- Give each paragraph one topic. Use prose for cause and effect, numbered
-  steps for a procedure, and a table when readers need to compare cases.
-- Keep the strength of each claim. Separate observed behavior from an inference
-  or proposal. Preserve requirements, uncertainty, exceptions, and limits.
-  Keep source links beside the claims they support.
-
 ## Example
 
 Explain when the controller accepts a task.
@@ -42,5 +48,5 @@ Explain when the controller accepts a task.
 > The worker finishes the turn. The controller then runs a separate check.
 > The task becomes accepted if the check passes.
 
-This approach draws on [ASD-STE100](https://www.asd-ste100.org/about.html)
-and uses short, direct sentences with varied rhythm.
+See [ASD-STE100](https://www.asd-ste100.org/about.html) for the standard that
+inspired this voice.

@@ -5,6 +5,9 @@ description: "Investigate an open technical question against primary sources and
 
 # Research the question
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 State the question, the decision it informs, scope and what evidence would
 change the answer. Reuse the target's existing knowledge and source inventory.
 Research is read-only apart from its requested notes and captured evidence;

@@ -5,6 +5,9 @@ description: "Design semantic codebase ownership, program/CLI/service boundaries
 
 # Design from first principles
 
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+you write for people.
+
 [Codify](../phi9t-codify/SKILL.md) owns the recipe-to-production workflow; this
 method supplies its architectural decisions. When called by codify, return those
 decisions to the caller. Exploration recipes remain free-form; production

@@ -5,6 +5,9 @@ description: "Verify changes to phi9t_stack packages, installation, migration or
 
 # Verify this repository
 
+Use the [default voice](../../../skills/phi9t-explain/SKILL.md#default-voice)
+for prose you write for people.
+
 Read the [behavior map](../../../docs/verification.md). Prepare the pinned source
 environment with `uv sync --locked`, then run `./scripts/verify.sh` from the
 repository root. It owns format, lint, scoped types, shell lint and behavior
