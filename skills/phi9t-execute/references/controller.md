@@ -44,4 +44,3 @@ revision, automatic plan approval, or independent reviewer thread yet. A
 persistent app-server daemon may be useful only after measuring the actual
 thread lifecycle and failure modes. Do not treat a passing offline harness
 test as a successful authenticated model turn.
-

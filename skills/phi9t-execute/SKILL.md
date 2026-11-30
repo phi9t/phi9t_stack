@@ -20,4 +20,3 @@ to the planner. Never silently change acceptance criteria.
 
 For a Codex-only pilot, use the [local controller](references/controller.md).
 It is opt-in, not a new daemon or a replacement for the project's task record.
-
