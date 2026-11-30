@@ -1,6 +1,6 @@
 ---
 name: phi9t-pocock
-description: "Use Matt Pocock's skills for grilling a plan, writing a spec or tickets, triage, TDD-style implementation, codebase design, diagnosing bugs, domain modeling, handoffs or his setup flow."
+description: "Use Matt Pocock's skills for Wayfinder decision maps, clarifying a plan, writing a spec or tickets, triage, TDD-style implementation, codebase design, diagnosing bugs, domain modeling, handoffs or his setup flow."
 ---
 
 # phi9t Pocock
@@ -15,6 +15,10 @@ to keep one skill per name. Matt's `setup-matt-pocock-skills` writes the
 
 Repository instructions, permissions and landing policy outrank any skill here.
 For phi9t_stack work, [phi9t](../phi9t/SKILL.md) owns workspaces and landing.
+
+For Wayfinder and task planning, read [planning](../phi9t/references/pocock-planning.md)
+before following the upstream method. The adapter governs questions and local
+planning files. Use the upstream method for the rest of the workflow.
 
 ## Skills
 

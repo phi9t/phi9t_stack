@@ -36,6 +36,10 @@ composition preferences used across these methods.
 For Python implementation or review, also apply its
 [Python engineering principles](references/architecture.md#python-engineering).
 
+Use [phi9t-pocock](../phi9t-pocock/SKILL.md) when the user asks for Wayfinder
+or when a planning effort spans sessions and needs a shared map of open
+decisions.
+
 Choose only the method the current uncertainty calls for:
 
 | Need | Method |
