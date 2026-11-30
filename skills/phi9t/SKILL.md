@@ -12,6 +12,18 @@ not establish that the user's problem is solved. Keep this proportionate; a smal
 task needs no purpose template. Read the target's instructions and current state.
 Use its existing tools and owners. Repository policy controls authority and integration.
 
+Use [explain](../phi9t-explain/SKILL.md) when the user asks for an explanation
+and when you report technical findings or decisions from another method. Lead
+with the answer, name the actor and action, and put each condition beside the
+action it controls. Scale the explanation to the question and honor the
+requested format. For a short status update, apply the same principles in one
+or two sentences.
+
+Load [phi9t-pstack](../phi9t-pstack/SKILL.md) when `phi9t` starts. Apply the
+pstack principles and playbooks that fit the task. Use explain for the wording
+of technical findings. Follow the user's scope, session permissions, and
+repository policy when a playbook calls for further action.
+
 For actual changes, follow [Git workspace hygiene](references/workspaces.md):
 trunk/mainline development, task-owned worktrees, prompt integration of small
 increments, and rebase followed by fast-forward landing for linear history.
@@ -28,12 +40,12 @@ Choose only the method the current uncertainty calls for:
 
 | Need | Method |
 |---|---|
+| Write a clear technical explanation for a reader | [explain](../phi9t-explain/SKILL.md) |
 | Explore unfamiliar ground and identify promising leads | [scout](../phi9t-scout/SKILL.md) |
 | Turn an exploratory recipe into production code | [codify](../phi9t-codify/SKILL.md) |
 | Organize and execute a multi-agent mission | [execute](../phi9t-execute/SKILL.md) |
 | Salvage task code and deliver it to mainline | [land](../phi9t-land/SKILL.md) |
 | Understand behavior, ownership or rationale | [understand](../phi9t-understand/SKILL.md) |
-| Write a clear technical explanation for a reader | [explain](../phi9t-explain/SKILL.md) |
 | Investigate an open question against primary sources | [research](../phi9t-research/SKILL.md) |
 | Choose a consequential interface or architecture | [design](../phi9t-design/SKILL.md) |
 | Reproduce and repair a failure | [debug](../phi9t-debug/SKILL.md) |

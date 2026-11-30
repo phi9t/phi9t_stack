@@ -1,6 +1,6 @@
 ---
 name: phi9t-pstack
-description: "Use poteto-mode, the pstack engineering skills or their principles when the user asks for poteto style, /poteto-mode, or a pstack method such as swarm, interrogate, architect, how, why, unslop or tdd."
+description: "Apply pstack principles and playbooks when phi9t starts or the user asks for poteto style, /poteto-mode, or a pstack method such as swarm, interrogate, architect, how, why, unslop or tdd."
 ---
 
 # phi9t pstack
