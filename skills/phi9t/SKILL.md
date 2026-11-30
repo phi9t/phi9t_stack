@@ -71,7 +71,7 @@ observations and evidence, unsettled questions, next action and its owner. Updat
 it when the user steers the work. Logs preserve history; a handoff selects the
 current state; durable project guidance belongs to AGENTS.md. No new ledger or
 fixed format is required. Task state must outlive the execution instance it
-needs to recover from; an Insula or current context window is not its sole owner.
+needs to recover from; an Insula or current context window is not its sole owner. For a Git-backed handoff, follow the [Org plan lifecycle](references/org-plans.md).
 Before retrying an uncertain external effect, reconcile what actually happened.
 
 For handoffs or multi-agent work, read [collaboration](references/collaboration.md).

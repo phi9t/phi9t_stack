@@ -1,6 +1,8 @@
 # Triage labels
 
-For this local tracker, labels are values of the `Status:` field.
+Use the `TRIAGE` property on Org headings. Existing Markdown records use
+the `Status:` field. Triage describes who should act or what input is needed.
+Org TODO keywords describe execution progress.
 
 | Role | Status | Meaning |
 | --- | --- | --- |

@@ -1,20 +1,19 @@
 # Issue tracker
 
-Issues and specs live in this repository as Markdown.
+Use one Git-tracked Org file at `.scratch/<feature>/plan.org` for a new
+local plan, spec, and task list. Follow the [Org plan lifecycle](../../skills/phi9t/references/org-plans.md).
+Read and update existing Markdown records in place for work they already own.
 
-- Feature directory: `.scratch/<feature-slug>/`
-- Spec: `.scratch/<feature-slug>/spec.md`
-- Tickets: `.scratch/<feature-slug>/issues/<NN>-<slug>.md`,
-  numbered from 01, with one file per ticket.
-- Record triage state as a `Status:` line near the top.
-  Use the vocabulary in `triage-labels.md`.
-- Append discussion under `## Comments`.
+## Wayfinding operations
 
-When a skill says "publish to the issue tracker", create or update the
-corresponding local file. When it says "fetch a ticket", read that file.
-Preserve existing discussion when updating it.
+Use the plan heading as the map. Record decision tickets under Decisions
+and implementation tasks under Tasks. Give each item a distinct heading.
+Name blockers by heading. Claim an item by recording its owner and marking
+it `ACTIVE`. A ready item is `TODO` and has no unfinished blocker or active
+owner.
 
-For implementation, claim a spec or ticket with `Status: in-progress` and an
-owner. Close completed work with `Status: resolved` and a `## Resolution` section
-that records the accepted commit, verification evidence and remaining limits.
-These execution states complement the five triage roles in `triage-labels.md`.
+When a skill says to publish or update a local ticket, update its heading
+in the Org file and commit the change. When it says to fetch a ticket,
+read the heading and its history. Record discussion or decisions under
+the relevant heading. Use the [triage vocabulary](triage-labels.md) as
+the value of the `TRIAGE` property when triage applies.

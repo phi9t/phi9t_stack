@@ -14,27 +14,7 @@ whether anything still blocks the next step. Skip a separate approval
 questionnaire when the user has given enough direction. Follow any approval
 the user or repository requires.
 
-For a local planning trial, use a single `.scratch/<feature>/plan.org` when the
-user or project has no established plan format. Reuse an existing plan for the
-same effort. Keep open questions under Decisions and give each implementation
-task a short heading, a result to verify, and its actual blockers. Add owners
-when the work is assigned. Link to evidence and existing issues. Keep issue
-status and publication in the configured tracker.
-
-```org
-#+title: Worker recovery
-
-* Outcome
-Recover the existing worker attempt from a fresh shell.
-
-* Decisions
-- Open: How will the controller tell whether the original dispatch is active?
-
-* Tasks
-** TODO Record dispatch ownership
-- Verify: A second shell identifies the active owner.
-
-** TODO Recover the recorded attempt
-- Blocked by: Record dispatch ownership
-- Verify: A fresh shell recovers the same turn after the dispatch stops.
-```
+For a Git-backed local plan, use the
+[Org plan lifecycle](org-plans.md). Follow the repository's tracker policy
+when it requires a different record or external publication. Use one
+authoritative record for the effort.

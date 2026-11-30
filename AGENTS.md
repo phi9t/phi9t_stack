@@ -73,8 +73,9 @@ verification and installation state separately.
 
 ### Issue tracker
 
-Track issues and specs as local Markdown under `.scratch/<feature>/`.
-Before publishing or fetching work, read `docs/agents/issue-tracker.md`.
+Track new local plans, specs, and tasks in `.scratch/<feature>/plan.org`.
+Read `docs/agents/issue-tracker.md` before creating, updating, or handing off
+a plan.
 
 ### Triage labels
 
