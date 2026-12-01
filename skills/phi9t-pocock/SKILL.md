@@ -8,7 +8,7 @@ description: "Use Matt Pocock's skills for Wayfinder decision maps, clarifying a
 Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
 you write for people when working through this adapter.
 
-Vendored copy of Matt Pocock's [skills](https://github.com/mattpocock/skills/tree/5863806dd4e15c63174bee4e7515a4256792ecfa)
+Vendored copy of Matt Pocock's [skills](https://github.com/mattpocock/skills/tree/fe3b143d813e0d9f0b22531e4e4c5f239745d643)
 1.3.2 (MIT; see [LICENSE](LICENSE)), pinned in `vendor.json`. The `engineering` and
 `productivity` buckets are unmodified upstream bytes; refresh them with
 `scripts/vendor.py`, never by editing. The frozen `misc`, `deprecated` and

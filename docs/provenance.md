@@ -5,8 +5,8 @@ prior engineering practice, Lauren Tan's public engineering essays and the
 pstack source. They are not an installation of Cursor's plugin. The separately vendored `phi9t-pstack` package below is
 the exception: it ships upstream pstack skill files as released.
 
-- Vendored upstream pstack: `93b916d4a1e806507e22f4716b352fa91f2b227e`, version
-  0.15.43, https://github.com/cursor/plugins/tree/93b916d4a1e806507e22f4716b352fa91f2b227e/pstack
+- Vendored upstream pstack: `eb55343ae3a4756eb49fee9367d1e870992414b4`, version
+  0.15.50, https://github.com/cursor/plugins/tree/eb55343ae3a4756eb49fee9367d1e870992414b4/pstack
 
 Upstream pstack is MIT licensed. The relevant notice is retained below. 
 

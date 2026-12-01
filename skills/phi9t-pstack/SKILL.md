@@ -8,9 +8,9 @@ description: "Apply pstack principles and playbooks when phi9t starts or the use
 Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
 you write for people when working through this adapter.
 
-Vendored copy of Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/93b916d4a1e806507e22f4716b352fa91f2b227e/pstack)
-0.15.43 (MIT; see [LICENSE](LICENSE)), pinned in `vendor.json`. The files below are
-unmodified upstream bytes; refresh them with `scripts/vendor.py`, never by editing.
+Vendored copy of Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/eb55343ae3a4756eb49fee9367d1e870992414b4/pstack)
+0.15.50 (MIT; see [LICENSE](LICENSE)), pinned in `vendor.json`. The manifest records the packaging patch.
+Refresh the selected files with `scripts/vendor.py`.
 Start with [poteto-mode](poteto-mode/SKILL.md). It names its sibling skills, which sit
 beside it at `../<name>/SKILL.md`, and delegates through [poteto-agent](agents/poteto-agent.md).
 
@@ -67,6 +67,7 @@ Upstream targets Cursor. Map its runtime terms to the host instead of editing it
 - [principle-test-behavior-not-implementation](principle-test-behavior-not-implementation/SKILL.md)
 - [principle-type-system-discipline](principle-type-system-discipline/SKILL.md)
 - [reflect](reflect/SKILL.md)
+- [reframe](reframe/SKILL.md)
 - [show-me-your-work](show-me-your-work/SKILL.md)
 - [swarm](swarm/SKILL.md)
 - [tdd](tdd/SKILL.md)
