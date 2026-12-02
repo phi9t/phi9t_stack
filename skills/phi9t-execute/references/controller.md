@@ -41,7 +41,12 @@ use the repository's landing lane. The verifier must be chosen by the executor,
 not an untrusted worker. This pilot does not enforce immutable artifact identity
 or filesystem isolation; worktrees are cooperative and not a security boundary.
 
-This is a single-host, manually driven first slice. No autonomous scheduling,
+This is the single-host manual path. The [local Temporal backend](temporal.md)
+can drive the same ledger when ordered dispatch must survive process restarts.
+Stop its worker before issuing manual dispatch, reconcile or verify commands.
+The controller refuses these commands while that worker owns the ledger.
+
+The manual path has no autonomous scheduling,
 parallel app-server multiplexing, lease expiry, cancellation, dynamic DAG
 revision, automatic plan approval, or independent reviewer thread yet. A
 persistent app-server daemon may be useful only after measuring the actual

@@ -256,15 +256,16 @@ def catalog(source: Path) -> dict[str, FileSnapshot]:
         if not description.strip() or len(description) > 1024:
             raise Refusal("Invalid description: " + str(entry))
         for item in sorted(package.rglob("*")):
+            package_path = item.relative_to(package)
+            if "__pycache__" in package_path.parts:
+                continue
             if item.is_symlink():
                 raise Refusal("Source symlink: " + str(item))
             if item.is_dir():
                 continue
             if not item.is_file():
                 raise Refusal("Unsupported source file: " + str(item))
-            relative = (
-                "skills/" + package.name + "/" + item.relative_to(package).as_posix()
-            )
+            relative = "skills/" + package.name + "/" + package_path.as_posix()
             if relative in payload:
                 raise Refusal("Duplicate package file: " + relative)
             state = snapshot(item)

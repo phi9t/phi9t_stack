@@ -22,4 +22,5 @@ after checking independent evidence. Escalate changes to the approved design
 to the planner. Never silently change acceptance criteria.
 
 For a Codex-only pilot, use the [local controller](references/controller.md).
-It is opt-in, not a new daemon or a replacement for the project's task record.
+Use the [local Temporal backend](references/temporal.md) when the mission
+must resume across process restarts. Both paths use the same task ledger.

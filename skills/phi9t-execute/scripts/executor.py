@@ -1,13 +1,14 @@
 """Small, explicit Codex task controller; no agent session owns the ledger."""
 
 import argparse
+import fcntl
 import json
 import queue
 import sqlite3
 import subprocess
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
 
@@ -147,11 +148,42 @@ def connect(path):
     return db
 
 
+@contextmanager
+def ledger_lock(path, exclusive):
+    path = path.resolve()
+    lock_path = path.with_name(path.name + ".worker.lock")
+    with lock_path.open("a") as lock:
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        try:
+            fcntl.flock(lock, mode | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise Refusal(
+                "ledger has an active Temporal worker or manual operation"
+            ) from exc
+        yield
+
+
 def event(db, attempt, kind, data):
     db.execute(
         "INSERT INTO event(attempt,kind,data) VALUES(?,?,?)",
         (attempt, kind, json.dumps(data)),
     )
+
+
+def task_order(dependencies):
+    remaining = dict(dependencies)
+    order = []
+    while remaining:
+        roots = {task for task, prerequisites in remaining.items() if not prerequisites}
+        if not roots:
+            raise Refusal("cyclic task graph")
+        order.extend(sorted(roots))
+        remaining = {
+            task: prerequisites - roots
+            for task, prerequisites in remaining.items()
+            if task not in roots
+        }
+    return order
 
 
 def initialize(db, plan):
@@ -188,12 +220,7 @@ def initialize(db, plan):
         deps[task["id"]] = set(task.get("depends", []))
         if not deps[task["id"]] <= ids:
             raise Refusal("unknown dependency")
-    remaining = dict(deps)
-    while remaining:
-        roots = {k for k, v in remaining.items() if not v}
-        if not roots:
-            raise Refusal("cyclic task graph")
-        remaining = {k: v - roots for k, v in remaining.items() if k not in roots}
+    task_order(deps)
     db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
     try:
         db.executemany(
@@ -388,7 +415,12 @@ def main():
     try:
         if args.command != "init" and not args.db.is_file():
             raise Refusal("ledger does not exist")
-        with closing(connect(args.db)) as db:
+        lock = (
+            ledger_lock(args.db, exclusive=False)
+            if args.command in ("dispatch", "reconcile", "verify")
+            else nullcontext()
+        )
+        with lock, closing(connect(args.db)) as db:
             if args.command == "init":
                 initialize(db, json.loads(args.plan.read_text()))
                 result = {"initialized": True}
