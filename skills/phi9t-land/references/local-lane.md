@@ -82,9 +82,29 @@ remain serialized. Mainline movement invalidates the prepared result.
 integrator runs. It reports item state and any unresolved operation. The database also keeps
 submission, verification, failure and landing events. State, pinned refs, logs and
 attempt worktrees live in the repository's Git common directory under
-`phi9t-land/` and `refs/phi9t-land/`. Preserve them as a set. No automatic worktree
-deletion or garbage collection runs. The lock is `phi9t-land.lock` in that same
-Git common directory, so task worktrees share one lane.
+`phi9t-land/` and `refs/phi9t-land/`. Preserve pins, logs and journal records.
+The lock is `phi9t-land.lock` in that same Git common directory, so task
+worktrees share one lane.
+
+## Retire successful verification checkouts
+
+```text
+PYTHON LAND --repo REPOSITORY retire --dry-run
+PYTHON LAND --repo REPOSITORY retire --apply --attempt REVIEWED_ATTEMPT_ID
+```
+
+The explicit retirement command holds the landing lock and requires a
+successful landing receipt, matching immutable candidate pin, mainline
+ancestry, unchanged check logs and a clean, unlocked, detached checkout.
+Only reviewed attempt IDs can be applied; repeat `--attempt` to select several.
+Before applying, confirm no consumers are using the checkout and satisfy any
+repository archival/retention policy. The command does not grant that
+authority or implement external archival. It uses non-forced Git worktree
+removal, retaining the logs, pins, detached HEAD reflog and all journal history.
+A reflog commit not reachable from mainline or a landing pin blocks retirement. A recorded intent
+allows reconciliation if the removal succeeded but its acknowledgment was
+lost. Blocked, dirty, unknown and ordinary contributor worktrees are preserved.
+No automatic deletion or garbage collection runs.
 
 ## Repair and recover
 

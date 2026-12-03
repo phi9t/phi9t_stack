@@ -117,6 +117,84 @@ class LandingTests(unittest.TestCase):
         self.assertEqual(self.git("rev-list", "--count", "--merges", "main"), "0")
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+    def test_retire_landed_attempt_preserves_pin_log_and_worker(self):
+        self.initialize()
+        self.submit("a")
+        receipt = self.cli("run")["results"][0]
+        token = receipt["attempt"]
+        directory = self.repo / ".git/phi9t-land/attempts" / token
+        workspace = directory / "worktree"
+        log = directory / "check-0.log"
+        content = log.read_bytes()
+        pin = f"refs/phi9t-land/attempts/{token}"
+        before = self.cli("status")
+        self.assertEqual(
+            self.cli("retire", "--dry-run")["results"][0]["status"], "eligible"
+        )
+        self.assertTrue(workspace.exists())
+        self.cli("retire", "--apply", ok=False)
+        self.assertTrue(workspace.exists())
+        result = self.cli("retire", "--apply", "--attempt", token)
+        self.assertEqual(result["results"][0]["status"], "retired")
+        self.assertFalse(workspace.exists())
+        self.assertNotIn(str(workspace), self.git("worktree", "list", "--porcelain"))
+        self.assertEqual(self.git("rev-parse", pin), receipt["candidate"])
+        self.assertEqual(log.read_bytes(), content)
+        self.assertTrue((directory / "retired-head-reflog").is_file())
+        self.assertEqual(self.cli("status"), before)
+        self.assertTrue((self.root / "a" / "a.txt").exists())
+        self.assertEqual(
+            self.cli("retire", "--apply", "--attempt", token)["results"][0]["status"],
+            "retired",
+        )
+
+    def test_retirement_preserves_dirty_locked_and_altered_evidence(self):
+        self.initialize()
+        self.submit("a")
+        receipt = self.cli("run")["results"][0]
+        token = receipt["attempt"]
+        directory = self.repo / ".git/phi9t-land/attempts" / token
+        workspace = directory / "worktree"
+        note = workspace / "private.txt"
+        note.write_text("preserve")
+        result = self.cli("retire", "--apply", "--attempt", token, ok=False)
+        self.assertEqual(result["results"][0]["status"], "blocked")
+        self.assertEqual(note.read_text(), "preserve")
+        note.unlink()
+        self.git("worktree", "lock", str(workspace))
+        self.cli("retire", "--apply", "--attempt", token, ok=False)
+        self.assertTrue(workspace.exists())
+        self.git("worktree", "unlock", str(workspace))
+        (directory / "check-0.log").write_text("tampered")
+        self.cli("retire", "--apply", "--attempt", token, ok=False)
+        self.assertTrue(workspace.exists())
+
+    def test_retirement_preserves_unique_detached_reflog_history(self):
+        self.initialize()
+        self.submit("a")
+        receipt = self.cli("run")["results"][0]
+        token = receipt["attempt"]
+        workspace = self.repo / ".git/phi9t-land/attempts" / token / "worktree"
+        (workspace / "unique.txt").write_text("keep")
+        self.git("add", "unique.txt", cwd=workspace)
+        self.git("commit", "-m", "Unique history", cwd=workspace)
+        unique = self.git("rev-parse", "HEAD", cwd=workspace)
+        self.git("reset", "--hard", receipt["candidate"], cwd=workspace)
+        result = self.cli("retire", "--apply", "--attempt", token, ok=False)
+        self.assertIn("unpinned commit", result["results"][0]["reason"])
+        self.assertTrue(workspace.exists())
+        self.assertIn(unique, self.git("reflog", "--format=%H", cwd=workspace))
+
+    def test_retirement_does_not_remove_blocked_attempts(self):
+        self.initialize()
+        self.submit("bad", self.candidate("bad", "wrong\n"))
+        self.cli("run", ok=False)
+        attempts = list((self.repo / ".git/phi9t-land/attempts").iterdir())
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(self.cli("retire")["results"], [])
+        self.cli("retire", "--apply", "--attempt", attempts[0].name, ok=False)
+        self.assertTrue((attempts[0] / "worktree").exists())
+
     def test_failed_item_does_not_block_independent_item(self):
         self.initialize()
         self.submit("bad", self.candidate("bad", "wrong\n"))
@@ -266,6 +344,8 @@ class LandingTests(unittest.TestCase):
         tools.mkdir()
         if phase == "submission":
             select = "selected='update-ref' in args and 'refs/phi9t-land/a/v1' in args"
+        elif phase == "retirement":
+            select = "selected='worktree' in args and 'remove' in args"
         else:
             select = "selected='merge' in args and '--ff-only' in args"
         park = (
@@ -318,6 +398,24 @@ class LandingTests(unittest.TestCase):
         self.assertEqual(self.git("rev-list", "--count", "main"), "2")
         self.cli("run")
         self.assertEqual(self.git("rev-parse", "HEAD"), head)
+
+    def test_death_after_retirement_reconciles_exact_attempt(self):
+        self.initialize()
+        self.submit("a")
+        receipt = self.cli("run")["results"][0]
+        token = receipt["attempt"]
+        directory = self.repo / ".git/phi9t-land/attempts" / token
+        command = ["retire", "--apply", "--attempt", token]
+        self.run_and_interrupt_git(command, "retirement")
+        self.assertFalse((directory / "worktree").exists())
+        self.assertEqual(
+            self.cli("retire", "--attempt", token)["results"][0]["status"],
+            "reconcilable",
+        )
+        self.assertEqual(self.cli(*command)["results"][0]["status"], "reconciled")
+        self.assertEqual(self.cli(*command)["results"][0]["status"], "retired")
+        self.assertTrue((directory / "retired-head-reflog").exists())
+        self.assertEqual(self.git("rev-parse", "HEAD"), receipt["candidate"])
 
     def test_death_before_git_retains_uncertain_lane_until_operator_resolution(self):
         self.initialize()

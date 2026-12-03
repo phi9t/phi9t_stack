@@ -478,6 +478,193 @@ class Lane:
             raise
         return result
 
+    def retire(self, attempts: list[str], apply: bool) -> dict:
+        """Retire only explicitly selected, reconstructible, landed checkouts."""
+        if self.operation():
+            raise Refusal("Unresolved operation: recover before retirement")
+        if apply and not attempts:
+            raise Refusal("Select reviewed attempt IDs explicitly with --attempt")
+        config = self.config()
+        events = {}
+        for row in self.db.execute("SELECT kind,data FROM events ORDER BY sequence"):
+            data = json.loads(row["data"])
+            token = data.get("attempt")
+            if isinstance(token, str):
+                events.setdefault(token, {})[row["kind"]] = data
+
+        def registration(path: Path) -> dict:
+            output = git(self.root, "worktree", "list", "--porcelain", "-z")
+            for entry in output.split("\0\0"):
+                fields = dict(
+                    (field.partition(" ")[0], field.partition(" ")[2])
+                    for field in entry.split("\0")
+                    if field
+                )
+                if fields.get("worktree") == str(path):
+                    return fields
+            return {}
+
+        def inspect(token: str, record: dict) -> dict:
+            if not re.fullmatch(r"[0-9a-f]{32}", token):
+                raise Refusal("Invalid attempt identity")
+            landed = record.get("landed")
+            verified = record.get("verified")
+            if not landed or not verified:
+                raise Refusal("No successful verified landing for this attempt")
+            candidate = landed["candidate"]
+            item = self.item(landed["id"])
+            if item["status"] != "landed" or json.loads(item["detail"]) != landed:
+                raise Refusal("Landing item differs from recorded receipt")
+            directory = self.state / "attempts" / token
+            workspace = directory / "worktree"
+            if directory.resolve() != directory or workspace.resolve() != workspace:
+                raise Refusal("Attempt path is not canonical")
+            if (
+                verified["candidate"] != candidate
+                or verified["id"] != landed["id"]
+                or verified["base"] != landed["base"]
+                or verified["workspace"] != str(workspace)
+            ):
+                raise Refusal("Verification identity differs from landing receipt")
+            if (
+                git(self.root, "rev-parse", f"refs/phi9t-land/attempts/{token}")
+                != candidate
+            ):
+                raise Refusal("Candidate pin differs from landing receipt")
+            git(self.root, "merge-base", "--is-ancestor", candidate, config["mainline"])
+            checks = verified["checks"]
+            if not checks:
+                raise Refusal("No acceptance evidence")
+            for number, check in enumerate(checks):
+                log = directory / f"check-{number}.log"
+                if (
+                    check["exit"] != 0
+                    or check["log"] != str(log)
+                    or log.resolve() != log
+                    or not log.is_file()
+                    or file_hash(str(log)) != check["sha256"]
+                ):
+                    raise Refusal("Acceptance log missing or changed")
+            fields = registration(workspace)
+            result = {
+                "attempt": token,
+                "id": landed["id"],
+                "candidate": candidate,
+                "workspace": str(workspace),
+            }
+            if not fields and not workspace.exists():
+                intent = record.get("retiring")
+                if intent:
+                    saved = directory / "retired-head-reflog"
+                    digest = intent.get("reflog_sha256")
+                    if (
+                        saved.resolve() != saved
+                        or not saved.is_file()
+                        or file_hash(str(saved)) != digest
+                    ):
+                        raise Refusal("Preserved retirement reflog missing or changed")
+                    result["reflog_sha256"] = digest
+                if record.get("retired") and intent:
+                    return {**result, "status": "retired"}
+                if intent:
+                    if apply:
+                        self.event("retired", result)
+                    return {
+                        **result,
+                        "status": "reconciled" if apply else "reconcilable",
+                    }
+                raise Refusal("Checkout is missing without a retirement receipt")
+            if (
+                not fields
+                or fields.get("HEAD") != candidate
+                or "detached" not in fields
+                or "locked" in fields
+                or "prunable" in fields
+                or record.get("retired")
+            ):
+                raise Refusal("Worktree registration is not a clean detached attempt")
+            clean(workspace, candidate)
+            # Removing a linked checkout also removes its private HEAD reflog.
+            # Preserve it and refuse commits that have no durable source pin.
+            reflog_path = Path(
+                git(
+                    workspace,
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-path",
+                    "logs/HEAD",
+                )
+            )
+            if not reflog_path.is_file():
+                raise Refusal("Attempt HEAD reflog is missing")
+            reflog = reflog_path.read_bytes()
+            for line in reflog.splitlines():
+                old, new, *_ = line.split(b" ", 2)
+                for raw in (old, new):
+                    if raw == b"0" * 40:
+                        continue
+                    oid = raw.decode("ascii")
+                    if not re.fullmatch(r"[0-9a-f]{40}", oid):
+                        raise Refusal("Invalid attempt reflog identity")
+                    retained = git(
+                        self.root,
+                        "for-each-ref",
+                        f"--contains={oid}",
+                        "--format=%(refname)",
+                        config["mainline"],
+                        "refs/phi9t-land/",
+                    )
+                    if not retained:
+                        raise Refusal("Attempt reflog contains an unpinned commit")
+            result["reflog_sha256"] = hashlib.sha256(reflog).hexdigest()
+            if not apply:
+                return {**result, "status": "eligible"}
+            saved = directory / "retired-head-reflog"
+            if saved.resolve() != saved:
+                raise Refusal("Retirement reflog path is not canonical")
+            if saved.exists():
+                if saved.read_bytes() != reflog:
+                    raise Refusal("Preserved retirement reflog differs")
+            else:
+                with saved.open("xb") as stream:
+                    stream.write(reflog)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            if reflog_path.read_bytes() != reflog:
+                raise Refusal("Attempt reflog changed during retirement")
+            # Persist the exact intended effect before the Git operation. A lost
+            # response can be reconciled without deleting any other directory.
+            self.event("retiring", result)
+            git(self.root, "worktree", "remove", str(workspace), fd=self.fd)
+            if registration(workspace) or workspace.exists():
+                raise Refusal("Removal outcome uncertain; retain retirement intent")
+            self.event("retired", result)
+            return {**result, "status": "retired"}
+
+        selected = attempts or [
+            token for token, record in events.items() if "landed" in record
+        ]
+        results = []
+        for token in dict.fromkeys(selected):
+            try:
+                results.append(inspect(token, events.get(token, {})))
+            except (
+                Refusal,
+                OSError,
+                ValueError,
+                KeyError,
+                subprocess.SubprocessError,
+            ) as error:
+                results.append(
+                    {"attempt": token, "status": "blocked", "reason": str(error)}
+                )
+        return {
+            "results": results,
+            "status": "incomplete"
+            if any(result["status"] == "blocked" for result in results)
+            else "complete",
+        }
+
     def recover(self, stopped: bool, not_landed: bool) -> dict:
         operation = self.operation()
         if not operation:
@@ -667,6 +854,11 @@ def main() -> int:
     recover = commands.add_parser("recover")
     recover.add_argument("--stopped", action="store_true")
     recover.add_argument("--not-landed", action="store_true")
+    retire = commands.add_parser("retire")
+    retire.add_argument("--attempt", action="append", default=[])
+    mode = retire.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "status":
@@ -687,6 +879,8 @@ def main() -> int:
                     result = lane.submit(args, retry=args.command == "retry")
                 elif args.command == "recover":
                     result = lane.recover(args.stopped, args.not_landed)
+                elif args.command == "retire":
+                    result = lane.retire(args.attempt, args.apply)
                 else:
                     if lane.operation():
                         raise Refusal(
@@ -722,7 +916,8 @@ def main() -> int:
             print(json.dumps(result, indent=2))
             return (
                 1
-                if result.get("status") == "incomplete" and args.command == "run"
+                if result.get("status") == "incomplete"
+                and args.command in ("run", "retire")
                 else 0
             )
     except (
