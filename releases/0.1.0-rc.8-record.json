@@ -1,0 +1,53 @@
+{
+  "archive_qualification": "passed",
+  "archive_sha256": "0cdd92bd3843eb7dbc7145eef0f3d9bcadd01019495c46e150fba5581d2d3304",
+  "assets": {
+    "RELEASE-NOTES.md": {
+      "bytes": 1418,
+      "sha256": "f9bc9e6ed7ed92f5c432510478d5934033c975fc4ad94960d232d69c27c55f18"
+    },
+    "SHA256SUMS": {
+      "bytes": 96,
+      "sha256": "36b76d91a4d489eaf6143d4b2c080d6690033f6a88aedc1e7dae51adeba74067"
+    },
+    "VERIFICATION.json": {
+      "bytes": 807,
+      "sha256": "c58d21ff858400620ddf5db39381ac26c4231f805253165a62a1df400c3b8a04"
+    },
+    "phi9t_stack-0.1.0-rc.8.tar.gz": {
+      "bytes": 280865,
+      "sha256": "0cdd92bd3843eb7dbc7145eef0f3d9bcadd01019495c46e150fba5581d2d3304"
+    },
+    "qualification.json": {
+      "bytes": 2064,
+      "sha256": "b1e1fed6081e7cef738232e2eace64c1b28f12ca8f018807de26af2af8366074"
+    },
+    "release.json": {
+      "bytes": 37510,
+      "sha256": "f4d31df04e3d0f9caa7cb43ab7ffd080212d781e6e32f2c7d9cbea9bb27d46c4"
+    }
+  },
+  "download_integrity": {
+    "all_equal": true,
+    "assets_compared": 6
+  },
+  "limits": [
+    "Prerelease. Package qualification covers local install, verify, repeat, and restore.",
+    "The Temporal Workbench trial covers native macOS and one host.",
+    "Linux Insula deployment, cross-host failover, and Pelagos Rust are outside this qualification."
+  ],
+  "packaged_temporal_cli_launch": "passed",
+  "prerelease": true,
+  "release_url": "https://github.com/phi9t/phi9t_stack/releases/tag/v0.1.0-rc.8",
+  "reproducible_builds": 2,
+  "source_commit": "7ec6547f8a1ff88d41e09a054419f5b35e6908ec",
+  "source_gate": {
+    "landing": "publish-rc8",
+    "status": "passed",
+    "tests": 117
+  },
+  "source_tree": "74358feee24aa63226c5a11c92869cb35c7c52ba",
+  "tag": "v0.1.0-rc.8",
+  "version": "0.1.0-rc.8",
+  "workload_evidence": "docs/evidence/2026-12-02-local-temporal-workbench.md"
+}
