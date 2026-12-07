@@ -109,6 +109,84 @@ class VendorTests(unittest.TestCase):
         (self.upstream / "LICENSE").unlink()
         self.assert_refused_sync_changes_nothing()
 
+    def test_sync_honors_exclude_records_metadata_and_reports_unvendored(self):
+        (self.upstream / "skills/tool/scripts/test").mkdir(parents=True)
+        (self.upstream / "skills/tool/scripts/test/fixture.txt").write_text("big\n")
+        (self.upstream / "skills/tool/scripts/run.ts").write_text("export {};\n")
+        (self.upstream / "skills/extra").mkdir(parents=True)
+        (self.upstream / "skills/extra/SKILL.md").write_text("Extra\n")
+        (self.upstream / ".cursor-plugin").mkdir(parents=True)
+        (self.upstream / ".cursor-plugin/plugin.json").write_text(
+            json.dumps({"version": "9.8.7"})
+        )
+        subprocess.run(
+            ["git", "init", "-q", str(self.upstream)], check=True, timeout=HANG_GUARD
+        )
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.upstream),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "add",
+                ".",
+            ],
+            check=True,
+            timeout=HANG_GUARD,
+        )
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.upstream),
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+            check=True,
+            timeout=HANG_GUARD,
+        )
+        head = subprocess.run(
+            ["git", "-C", str(self.upstream), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=HANG_GUARD,
+        ).stdout.strip()
+        spec = {
+            "package": "demo",
+            "commit": "old",
+            "version": "0.0.1",
+            "include": [
+                {
+                    "from": "skills/tool",
+                    "to": "tool",
+                    "exclude": ["scripts/test"],
+                }
+            ],
+            "notice": ["LICENSE"],
+            "patches": [],
+        }
+        self.manifest.write_text(json.dumps({"vendors": {"demo": spec}}))
+        summary = json.loads(self.vendor("sync", "demo", self.upstream).stdout)
+        self.vendor("check")
+        self.assertEqual(summary["commit"], head)
+        self.assertEqual(summary["version"], "9.8.7")
+        self.assertEqual(summary["unvendored_upstream_skills"], ["skills/extra"])
+        self.assertTrue((self.repo / "skills/demo/tool/scripts/run.ts").is_file())
+        self.assertFalse((self.repo / "skills/demo/tool/scripts/test").exists())
+        saved = json.loads(self.manifest.read_text())["vendors"]["demo"]
+        self.assertEqual(saved["commit"], head)
+        self.assertEqual(saved["version"], "9.8.7")
+
 
 if __name__ == "__main__":
     unittest.main()
