@@ -1,7 +1,7 @@
 #+title: Follow an engineering task from request to evidence
 #+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
 
-* ACTIVE Follow an engineering task from request to evidence
+* DONE Follow an engineering task from request to evidence
 :PROPERTIES:
 :OWNER: Codex
 :END:
@@ -13,16 +13,20 @@ gets data, an end, or an actionable error.
 Keep the existing methods and pinned upstream versions. Use the existing
 vendor patch mechanism for pointers needed on direct entry.
 ** Tasks
-*** ACTIVE Route planning and implementation handoffs
+*** DONE Route planning and implementation handoffs
 - Verify through a scratch install, a direct-leaf review, and the router.
-*** ACTIVE Repair bounded log reads
+*** DONE Repair bounded log reads
 - Verify the stalled continuation, a successful retry, and invalid input
   through the installed command.
-*** ACTIVE Qualify and land
+*** DONE Qualify and land
 - Run the repository gate and scratch journeys. Record runtime observations
   and coverage limits in docs/evidence.
+*** DONE Preserve receipt-only job output
+- Found during qualification. The installed job CLI now emits one receipt for
+  one job with =--tail 0=. A negative count refuses with exit 64.
 ** Resume
-The review trial passed in Codex and TRAE on the routing change at c15d87a.
-Both opened the adapter and reviewer and returned the reproduced defect from
-the frozen reader. The oversize and invalid-window regressions failed against
-880ad15 and pass against the repaired CLI. Codex owns qualification and landing.
+Closed on local main. Accepted product revision:
+=62a8772c474820d6f58faef366f09da04d13179e=. The real landing gate and the
+fresh outside-checkout source gate each passed 121 tests. The dated
+[[file:../../docs/evidence/2026-12-09-skill-handoffs.md][evidence]] records all six direct handoffs,
+paired reviews, the fresh receiver, discovery and scratch restore.
