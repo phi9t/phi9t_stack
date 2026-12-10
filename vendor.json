@@ -132,7 +132,7 @@
         "architect/SKILL.md": "aea83d7aa109eb73402182701b14c289844663ad9c8f959fedbef2df66787ce0",
         "arena/SKILL.md": "24366948a9546dcb7dfc15a5cf7a4571edd917a8c1efef060b458a0fad608053",
         "automate-me/SKILL.md": "ffdb2db6d56b29518f50837d4e5d9194034bb3a767d77eb76efe82351ab1489c",
-        "benchmark-checklist/SKILL.md": "5efd79495e3eebf3b53814861330fe812458212958f8f009492e866c329161f6",
+        "benchmark-checklist/SKILL.md": "5ab088303b9c2da2f08db3e6d9d8189c196bb004c43e8db325a1c7038476f6c8",
         "blast-radius/SKILL.md": "4248d03e22365207d2e5f90c9542720f80a88a6b42fd542ef88dde3cf9f9223f",
         "bro/SKILL.md": "aa329d0ceeeecb6822a7174ad76bb07a7826a3c52ceb6a588dec4138815084bb",
         "correct/SKILL.md": "e347045d00c967a0b831ef883cc6ac79d21329aa10b5968637df95de7febf0ba",
@@ -197,7 +197,7 @@
         "principle-encode-lessons-in-structure/SKILL.md": "228963799189f481827d6f28065f278bc2008ffa37030b1234cbd5814d36b9e9",
         "principle-exhaust-the-design-space/SKILL.md": "2de83d99f93f60ec6313455b0bc9aa9f0bfb93dd59f414f403691322db00d4db",
         "principle-experience-first/SKILL.md": "58903529d733b1c1a7c9ccf127d45ef3c7d0d9f0b81164a4dc6b80efe6f2912b",
-        "principle-explain-the-number/SKILL.md": "e6a3f00991f4949cf18a0b5c77dd3126ca4402b8553f88c9c7905e577512676e",
+        "principle-explain-the-number/SKILL.md": "1e48eafe555c3132c94f7397ac98ff7ab537eb63a65ca7c38b22c9678e379c63",
         "principle-fix-root-causes/SKILL.md": "79afd7e67d8951203231f6f1ccfc7b4a1f30d8d6cdb68e92755c80012414dbeb",
         "principle-foundational-thinking/SKILL.md": "5c63eecf4b83ea5a99eda7a95a96cac0929d2dce7393d7089c83917bc12cf820",
         "principle-guard-the-context-window/SKILL.md": "af0b9dd70b43628ce4a59a4d332e9d9ad055084e460f430e7a757495c627e81a",
@@ -530,6 +530,26 @@
           "old": "[`references/feature-map-example/`](references/feature-map-example/)",
           "path": "create-verification-skill/SKILL.md",
           "reason": "Directory link would fail packaged-reference validation; point at the example index."
+        },
+        {
+          "new": "5. **Does it reproduce?** For replays of the same job, keep the pair ID and balance or randomize which version runs first. Start both versions in the intended cache state. Report the effect in the units and aggregation the decision uses. Inspect variation across pairs, orders and relevant workloads. For independent samples, keep the groups independent. Follow the [comparison guide](../../phi9t-benchmark/references/comparisons.md) when raw ranges overlap or a receipt and its numbers disagree.",
+          "old": "5. **Does it reproduce?** Run each side at least 5 times, alternating (A, B, A, B, and so on) so warmup, lazy initialization, caches, and drift favor neither. Report the median and range. A gap smaller than the run-to-run variation is no measurable difference. When the call is close, use a rank-sum test or the harness's own statistics.",
+          "path": "benchmark-checklist/SKILL.md"
+        },
+        {
+          "new": "- Lead with what the decision permits. State the observed change, whether it meets the stated target, and whether the evidence warrants acting on it.",
+          "old": "- Lead with the verdict: faster, slower, no measurable difference, or inconclusive.",
+          "path": "benchmark-checklist/SKILL.md"
+        },
+        {
+          "new": "- **Write the decision before you run.** Name the metric, the improvement worth acting on and the workload it must hold for. Compare the observed change with the target. Judge repeatability using the [comparison guide](../../phi9t-benchmark/references/comparisons.md) when workload or run order affects the timings.",
+          "old": "- **Write the decision before you run.** Name the result that would change it, and the noise floor. Stop when the run-to-run spread is larger than the effect.",
+          "path": "principle-explain-the-number/SKILL.md"
+        },
+        {
+          "new": "- Check host load with `uptime` and core count with `nproc` on Linux or `sysctl -n hw.logicalcpu` on macOS. Record competing work and its effect on the decision.",
+          "old": "- Check the load average with `uptime` and the core count with `nproc`. If the machine is busy, find out what is running. If you cannot stop it, interleave the sides so both see the same noise, and say so in the report.",
+          "path": "benchmark-checklist/SKILL.md"
         }
       ],
       "path": "pstack",

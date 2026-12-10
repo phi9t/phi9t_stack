@@ -12,9 +12,10 @@ the stated target, and what the comparison establishes for the rollout.
 Keep the November receipt intact. Use it as a checkable input. Preserve
 upstream identity and ship direct pstack guidance through recorded patches.
 ** Tasks
-*** ACTIVE Repair the measurement handoff
-- Verify the observed effect, thresholds, and uncertainty in the retained case.
-*** TODO Exercise the installed methods
+*** DONE Repair the measurement handoff
+- The two medians differ by 36.057 ms, or 43.515% of baseline.
+- Core, direct entries and claim verification now share the comparison guide.
+*** ACTIVE Exercise the installed methods
 - Compare matched workloads, an order-confounded case and a failed result
   check. Check actual calculations and decisions from fresh readers.
 *** TODO Land the verified changes

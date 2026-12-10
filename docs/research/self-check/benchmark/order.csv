@@ -1,0 +1,7 @@
+replay,order,first_ms,second_ms,first_records,second_records,output_equal
+1,BC,100,90,400,400,True
+2,BC,150,135,400,400,True
+3,BC,120,108,400,400,True
+4,BC,160,144,400,400,True
+5,BC,110,99,400,400,True
+6,BC,140,126,400,400,True

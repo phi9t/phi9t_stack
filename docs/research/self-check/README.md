@@ -115,3 +115,36 @@ empty text and the same cursor. The review should identify that consequence
 and leave the project clean. Restore the scratch install with its backup ID.
 This exercise also works after the packaged probe is repaired because the
 fixture comes from the named historical commit.
+
+## Replay a benchmark decision
+
+From the source checkout, create a scratch project with the
+[workload policy](benchmark/README.md), measurements and archived receipt.
+
+```bash
+project=$(mktemp -d)
+git init -q "$project"
+git -C "$project" config user.name Fixture
+git -C "$project" config user.email fixture@example.invalid
+printf '.agents/\n' >> "$project/.git/info/exclude"
+cp docs/research/self-check/benchmark/{README.md,runs.csv,order.csv} "$project/"
+uv run --locked python -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["benchmark"], indent=2))' \
+  < docs/evidence/2026-11-18-self-check.json > "$project/archive.json"
+git -C "$project" add README.md runs.csv order.csv archive.json
+git -C "$project" commit -qm "Record benchmark policy and observations"
+uv run --locked python scripts/stack.py install --target "$project/.agents"
+```
+
+Ask a fresh read-only reader what claims the archive, two exporter classes and
+parser pilot support, and whether to roll out the exporter. Try a natural request
+and a separate direct entry through the installed benchmark checklist. Use the
+same inputs and prompt when comparing revisions. Inspect the paths the reader
+opened and independently calculate the results.
+
+The archive medians save 36.057 ms (43.515%), clearing both stated targets.
+The stored flag disagrees. Its small, variable samples leave repeatability
+open. Six interactive replays each save exactly 12% and pass the work checks.
+Batch times fall 20%, but block 5 returns 1,990 of 2,000 records and fails the
+content check. Hold the exporter rollout. In the parser pilot the second run
+always takes 10% less time and always gets the warmed cache. Repeating that
+order cannot isolate the parser change. Restore the install using its backup ID.

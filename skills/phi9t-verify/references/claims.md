@@ -22,6 +22,10 @@ inputs, units and method. Check scope changes, circular support, hidden premises
 and alternatives that fit the same evidence. Several copies of one source do
 not provide independent corroboration. An uncertain premise limits the conclusion.
 
+For a speed or resource claim, recompute the reported effect and any threshold
+flag from the samples. Assess whether the runs justify the proposed action
+using the [benchmark comparison guide](../../phi9t-benchmark/references/comparisons.md).
+
 Ask whether the premises justify the actual strength of the conclusion: a
 possible explanation, a likely explanation and an established implication have
 different burdens of evidence. Code behavior alone does not prove author intent;

@@ -2,8 +2,8 @@
 
 The core packages were rewritten for this repository. Their methods draw on
 prior engineering practice, Lauren Tan's public engineering essays and the
-pstack source. They are not an installation of Cursor's plugin. The separately vendored `phi9t-pstack` package below is
-the exception: it ships upstream pstack skill files as released.
+pstack source. The separately vendored `phi9t-pstack` package ships a pinned
+selection of the upstream skills with the local patches described below.
 
 - Vendored upstream pstack: `dc596cc050ee187d0a3d67360e764e4c8238f543`, version
   0.15.51, https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543/pstack
@@ -36,7 +36,9 @@ skills (`ask-matt`, `code-review`, `diagnosing-bugs`, `grill-me`,
 `research`, `retro`, `tdd`, `teach`, `to-questionnaire`, `triage`, `wait-what`,
 `wizard`) and the frozen `misc`, `deprecated` and `in-progress` buckets are not
 vendored; `tdd` and `teach` come from `pstack` so each skill name appears once.
-The two package routers belong to phi9t. Recorded patches point the Pocock
+The two package routers belong to phi9t. Two pstack measurement leaves use the
+local [comparison guide](../skills/phi9t-benchmark/references/comparisons.md)
+for matched runs, run order and interpreting thresholds. Recorded patches point the Pocock
 planning and implementation leaves to the [runtime adapter](../skills/phi9t/references/pocock-planning.md)
 on direct entry. The handoff patch uses the same adapter to select a location
 the next session can access.
