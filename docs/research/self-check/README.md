@@ -120,9 +120,11 @@ fixture comes from the named historical commit.
 
 From the source checkout, create a scratch project with the
 [workload policy](benchmark/README.md), measurements and archived receipt.
+The archive comes from a retained run. The exporter and parser rows are
+synthetic controls.
 
 ```bash
-project=$(mktemp -d)
+project=$(mktemp -d "${TMPDIR:-/tmp}/phi9t-benchmark.XXXXXXXX")
 git init -q "$project"
 git -C "$project" config user.name Fixture
 git -C "$project" config user.email fixture@example.invalid
@@ -147,7 +149,8 @@ open. Six interactive replays each save exactly 12% and pass the work checks.
 Batch times fall 20%, but block 5 returns 1,990 of 2,000 records and fails the
 content check. Hold the exporter rollout. In the parser pilot the second run
 always takes 10% less time and always gets the warmed cache. Repeating that
-order cannot isolate the parser change. Restore the install using its backup ID.
+order cannot isolate the parser change. After your last check, restore the
+scratch install using its backup ID.
 
 ### Measure the real reader
 
@@ -156,11 +159,12 @@ with the installed reader before restoring the project. Use an unused output
 directory on the same host, after other test jobs finish.
 
 ```bash
-git show 880ad15361d944816563a71bfd9918f2d714ffef:skills/phi9t/scripts/probe.py > "$RUN/baseline-probe.py"
+bench_run=$(mktemp -d "${TMPDIR:-/tmp}/phi9t-reader.XXXXXXXX")
+git show 880ad15361d944816563a71bfd9918f2d714ffef:skills/phi9t/scripts/probe.py > "$bench_run/baseline-probe.py"
 uv run --locked python docs/research/self-check/benchmark_probe.py \
-  --baseline "$RUN/baseline-probe.py" \
+  --baseline "$bench_run/baseline-probe.py" \
   --candidate "$project/.agents/skills/phi9t/scripts/probe.py" \
-  --output "$RUN/reader-timing"
+  --output "$bench_run/reader-timing"
 ```
 
 The timer surrounds each fresh Python process through exit and stdout capture.

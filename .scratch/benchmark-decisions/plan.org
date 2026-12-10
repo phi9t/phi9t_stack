@@ -1,7 +1,7 @@
 #+title: Make benchmark decisions reproducible
 #+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
 
-* ACTIVE Make benchmark decisions reproducible
+* DONE Make benchmark decisions reproducible
 :PROPERTIES:
 :OWNER: Codex
 :END:
@@ -15,10 +15,18 @@ upstream identity and ship direct pstack guidance through recorded patches.
 *** DONE Repair the measurement handoff
 - The two medians differ by 36.057 ms, or 43.515% of baseline.
 - Core, direct entries and claim verification now share the comparison guide.
-*** ACTIVE Exercise the installed methods
-- Compare matched workloads, an order-confounded case and a failed result
-  check. Check actual calculations and decisions from fresh readers.
-*** TODO Land the verified changes
-- Run the project gate and isolated package journeys. Retain the results.
+*** DONE Exercise the installed methods
+- Eight native reviews completed. The TRAE retry preserved the original
+  prompt, inputs and timed-out attempt. Independent calculations matched.
+- The reader cleared the 20% median target on the 24 MiB log only. The
+  incorrect-output control failed all 14 candidate calls.
+*** DONE Land the verified changes
+- The product and timed replay reached main at
+  a35ecf0e22f63d03cb73be3329dc89c153d156b9 after the pinned acceptance check.
+- All 121 tests passed and the installer replay matched all 234 selected files.
 ** Resume
-Start at dc701e7. Codex owns the worktree and qualification.
+Accepted code and replay harness are on main at
+a35ecf0e22f63d03cb73be3329dc89c153d156b9.
+The evidence and scope are in [[file:../../docs/evidence/2026-12-09-benchmark-decisions.md][the benchmark decision receipt]].
+All 227 installed phi9t entries matched. The receipt records three other
+profile entries that changed during the run.
