@@ -1,0 +1,23 @@
+#+title: Make benchmark decisions reproducible
+#+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
+
+* ACTIVE Make benchmark decisions reproducible
+:PROPERTIES:
+:OWNER: Codex
+:END:
+** Outcome
+An engineer can audit what the recorded samples show, whether the result meets
+the stated target, and what the comparison establishes for the rollout.
+** Decisions
+Keep the November receipt intact. Use it as a checkable input. Preserve
+upstream identity and ship direct pstack guidance through recorded patches.
+** Tasks
+*** ACTIVE Repair the measurement handoff
+- Verify the observed effect, thresholds, and uncertainty in the retained case.
+*** TODO Exercise the installed methods
+- Compare matched workloads, an order-confounded case and a failed result
+  check. Check actual calculations and decisions from fresh readers.
+*** TODO Land the verified changes
+- Run the project gate and isolated package journeys. Retain the results.
+** Resume
+Start at dc701e7. Codex owns the worktree and qualification.
