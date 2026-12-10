@@ -244,6 +244,9 @@ def tail(path: Path, lines: int) -> str:
 
 
 def command_wait(args) -> int:
+    if args.tail < 0:
+        print("--tail must be zero or more lines", file=sys.stderr)
+        return 64
     directories = [home() / name for name in args.ids]
     missing = [d.name for d in directories if not d.exists()]
     if missing:
@@ -266,7 +269,8 @@ def command_wait(args) -> int:
     finished = [r for r in receipts if r]
     for directory, receipt in zip(directories, finished):
         print(json.dumps(receipt, sort_keys=True))
-        print(tail(directory / "log", args.tail))
+        if args.tail:
+            print(tail(directory / "log", args.tail))
     return 0 if all(r["state"] == "exited" for r in finished) else 1
 
 
@@ -340,7 +344,9 @@ def parser() -> argparse.ArgumentParser:
     wait = commands.add_parser("wait")
     wait.add_argument("ids", nargs="+", type=job_id)
     wait.add_argument("--timeout", type=duration, default=600.0)
-    wait.add_argument("--tail", type=int, default=40)
+    wait.add_argument(
+        "--tail", type=int, default=40, help="log lines per job (0 for receipts only)"
+    )
     status = commands.add_parser("status")
     status.add_argument("ids", nargs="*", type=job_id)
     log = commands.add_parser("log")

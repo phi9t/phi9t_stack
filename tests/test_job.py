@@ -69,6 +69,20 @@ class JobTests(unittest.TestCase):
         receipt = self.receipt("ok")
         self.assertEqual((receipt["state"], receipt["exit_code"]), ("exited", 0))
 
+    def test_wait_can_return_only_receipts_or_the_requested_tail(self):
+        self.run_job("lines", "printf 'first\\nsecond\\n'")
+        receipts = self.job("wait", "lines", "--tail", "0")
+        self.assertEqual(receipts.returncode, 0, receipts.stderr)
+        self.assertEqual(json.loads(receipts.stdout)["state"], "exited")
+
+        tail = self.job("wait", "lines", "--tail", "1")
+        self.assertEqual(tail.returncode, 0, tail.stderr)
+        self.assertEqual(tail.stdout.splitlines()[1:], ["second"])
+
+        invalid = self.job("wait", "lines", "--tail", "-1")
+        self.assertEqual(invalid.returncode, 64)
+        self.assertEqual(invalid.stdout, "")
+
     def test_failure_is_reported_with_exit_code(self):
         self.run_job("bad", "echo broken >&2; exit 3")
         waited = self.job("wait", "bad", "--timeout", "30s")
