@@ -1,0 +1,26 @@
+#+title: Follow an engineering task from request to evidence
+#+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
+
+* ACTIVE Follow an engineering task from request to evidence
+:PROPERTIES:
+:OWNER: Codex
+:END:
+** Outcome
+An agent entering through the main router or a selected Pocock leaf can find
+the shipped method for its next step. A reader following a log continuation
+gets data, an end, or an actionable error.
+** Decisions
+Keep the existing methods and pinned upstream versions. Use the existing
+vendor patch mechanism for pointers needed on direct entry.
+** Tasks
+*** ACTIVE Route planning and implementation handoffs
+- Verify through a scratch install, a direct-leaf review, and the router.
+*** TODO Repair bounded log reads
+- Verify the stalled continuation, a successful retry, and invalid input
+  through the installed command.
+*** TODO Qualify and land
+- Run the repository gate and scratch journeys. Record runtime observations
+  and coverage limits in docs/evidence.
+** Resume
+Codex owns the task worktree. The baseline is main at 880ad15. A direct
+review trial uses a frozen copy of the reader so each runtime sees the same bug.
