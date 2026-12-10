@@ -148,3 +148,26 @@ Batch times fall 20%, but block 5 returns 1,990 of 2,000 records and fails the
 content check. Hold the exporter rollout. In the parser pilot the second run
 always takes 10% less time and always gets the warmed cache. Repeating that
 order cannot isolate the parser change. Restore the install using its backup ID.
+
+### Measure the real reader
+
+To check a claim against completed work, compare the old whole-file reader
+with the installed reader before restoring the project. Use an unused output
+directory on the same host, after other test jobs finish.
+
+```bash
+git show 880ad15361d944816563a71bfd9918f2d714ffef:skills/phi9t/scripts/probe.py > "$RUN/baseline-probe.py"
+uv run --locked python docs/research/self-check/benchmark_probe.py \
+  --baseline "$RUN/baseline-probe.py" \
+  --candidate "$project/.agents/skills/phi9t/scripts/probe.py" \
+  --output "$RUN/reader-timing"
+```
+
+The timer surrounds each fresh Python process through exit and stdout capture.
+The harness checks the returned text, range, cursor and status against the
+expected first page after stopping the timer. Its four warmup calls prime the
+filesystem cache. For each file size, the six measured pairs split first
+position evenly. The predeclared target is at least 20% lower median matched
+elapsed time **at each size**. Inspect the raw timings, output checks and
+worst reversals in `results.json` before drawing a conclusion. An exit of
+zero means every page matched, even if the timing target was missed.
