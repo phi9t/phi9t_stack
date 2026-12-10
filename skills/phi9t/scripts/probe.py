@@ -17,8 +17,11 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
+from itertools import groupby
+from operator import itemgetter
 from pathlib import Path
-from typing import Optional
+from typing import Optional, TextIO
 
 TEXT_LIMIT = 200
 SKIP_DIRS = {".git", "node_modules", "target", ".venv", "__pycache__"}
@@ -152,40 +155,84 @@ def command_search(args) -> int:
     return 0
 
 
+def line_window(value: str) -> tuple[int, Optional[int]]:
+    start, _, end = value.partition(":")
+    try:
+        first = max(1, int(start or 1))
+        last = int(end) if end else None
+    except ValueError:
+        raise ValueError("--lines expects A:B with integer line numbers") from None
+    if last is not None and last < first:
+        raise ValueError("--lines ends before its starting line")
+    return first, last
+
+
+def line_fragments(stream: TextIO) -> Iterator[tuple[int, str]]:
+    """Keep splitlines semantics while reading even a single long line in chunks."""
+    number = 1
+    for block in iter(lambda: stream.read(8192), ""):
+        for part in block.splitlines(keepends=True):
+            yield number, part
+            if part[-1] in "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029":
+                number += 1
+
+
+def read_page(stream: TextIO, first: int, last: Optional[int], limit: int) -> dict:
+    page: list[str] = []
+    remaining = limit
+    next_line = None
+    for number, fragments in groupby(line_fragments(stream), key=itemgetter(0)):
+        if number < first:
+            continue
+        if last is not None and number > last:
+            next_line = number
+            break
+        parts = []
+        size = 0
+        for _, part in fragments:
+            size += len(part.encode())
+            if size <= remaining:
+                parts.append(part)
+            elif page:
+                break
+        if size > remaining:
+            if not page:
+                return {
+                    "state": "error",
+                    "line": number,
+                    "required_bytes": size,
+                    "error": f"Line {number} needs {size} bytes. Retry with --max-bytes {size}.",
+                }
+            next_line = number
+            break
+        page.append("".join(parts))
+        remaining -= size
+    return {
+        "state": "file",
+        "start": first,
+        "end": first + len(page) - 1,
+        "text": "".join(page),
+        "next_line": next_line,
+    }
+
+
 def command_read(args) -> int:
     path = Path(args.path)
     try:
+        first, last = line_window(args.lines or "1:")
+        if args.max_bytes < 1:
+            raise ValueError("--max-bytes must be positive")
         if is_binary(path):
             emit({"path": args.path, "state": "binary", "size": path.stat().st_size})
             return 0
-        lines = path.read_text(errors="replace").splitlines(keepends=True)
+        with path.open(errors="replace") as stream:
+            result = read_page(stream, first, last, args.max_bytes)
     except (FileNotFoundError, NotADirectoryError):
-        emit({"path": args.path, "state": "absent"})
-        return 0
-    except OSError as error:
-        emit(
-            {"path": args.path, "state": "error", "error": error.strerror or str(error)}
-        )
-        return 2
-    start, _, end = (args.lines or "1:").partition(":")
-    first = max(int(start or 1), 1)
-    last = min(int(end) if end else len(lines), len(lines))
-    text = ""
-    line = first
-    while line <= last and len((text + lines[line - 1]).encode()) <= args.max_bytes:
-        text += lines[line - 1]
-        line += 1
-    emit(
-        {
-            "path": args.path,
-            "state": "file",
-            "start": first,
-            "end": line - 1,
-            "text": text,
-            "next_line": line if line <= len(lines) else None,
-        }
-    )
-    return 0
+        result = {"state": "absent"}
+    except (OSError, ValueError) as error:
+        result = {"state": "error", "error": str(error)}
+    emit({"path": args.path, **result})
+    return 2 if result["state"] == "error" else 0
 
 
 def parser() -> argparse.ArgumentParser:
@@ -201,8 +248,15 @@ def parser() -> argparse.ArgumentParser:
     search.add_argument("--max", type=int, default=100)
     read = commands.add_parser("read")
     read.add_argument("path")
-    read.add_argument("--lines")
-    read.add_argument("--max-bytes", type=int, default=65536)
+    read.add_argument(
+        "--lines", help="inclusive A:B, A: or :B (line numbers start at 1)"
+    )
+    read.add_argument(
+        "--max-bytes",
+        type=int,
+        default=65536,
+        help="UTF-8 byte budget for whole lines (default: 65536). An oversized first line reports required_bytes.",
+    )
     return root
 
 

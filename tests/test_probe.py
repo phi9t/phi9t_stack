@@ -115,6 +115,42 @@ class ProbeTests(Fixture):
         self.assertEqual(rows[0]["text"], "import os\n")
         self.assertEqual(rows[0]["next_line"], 2)
 
+    def test_read_can_recover_when_the_next_whole_line_exceeds_the_budget(self):
+        log = self.root / "events.log"
+        log.write_bytes(b"ok\r\n" + ("é" * 9000 + "\u2028done").encode())
+        code, [page] = self.probe("read", log, "--max-bytes", "4")
+        self.assertEqual((code, page["text"], page["next_line"]), (0, "ok\n", 2))
+
+        cursor = str(page["next_line"]) + ":"
+        code, [error] = self.probe("read", log, "--lines", cursor, "--max-bytes", "4")
+        self.assertEqual((code, error["state"]), (2, "error"))
+        self.assertEqual(error["line"], 2)
+        self.assertEqual(error["required_bytes"], 18003)
+
+        code, [page] = self.probe(
+            "read", log, "--lines", cursor, "--max-bytes", str(error["required_bytes"])
+        )
+        self.assertEqual(
+            (code, page["text"], page["next_line"]), (0, "é" * 9000 + "\u2028", 3)
+        )
+        code, [page] = self.probe("read", log, "--lines", str(page["next_line"]))
+        self.assertEqual((code, page["text"], page["next_line"]), (0, "done", None))
+
+    def test_read_rejects_unusable_windows_with_a_json_error(self):
+        for option, value in [
+            ("--lines", "x:y"),
+            ("--lines", "1:2:3"),
+            ("--lines", "3:2"),
+            ("--max-bytes", "0"),
+            ("--max-bytes", "-1"),
+        ]:
+            with self.subTest(option=option, value=value):
+                code, rows = self.probe("read", "src/a.py", option, value)
+                self.assertEqual(code, 2)
+                self.assertEqual(
+                    (rows[0]["state"], rows[0]["path"]), ("error", "src/a.py")
+                )
+
     def test_read_absent_and_binary(self):
         code, rows = self.probe("read", "missing.txt")
         self.assertEqual((code, rows[0]["state"]), (0, "absent"))

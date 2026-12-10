@@ -27,7 +27,10 @@ configuration edits and keep their preservation claim unverified until reconcile
 | Surface | Exercise through its real boundary |
 |---|---|
 | Engineering methods | Every `skills/*/SKILL.md`: retain a useful task, method decisions, actual artifact/result, source identity and limits. One coherent mission can exercise several methods. Reading instructions or listing skills is not a behavioral trial. |
-| Routing and composition | Select by uncertainty; trace scout/research/prototype/design/codify handoffs through their actual outputs. Preserve failed findings and do not force irrelevant methods into ordinary tasks. |
+| Routing and composition | Try a natural request through the router and a direct leaf invocation. Inspect the installed paths opened and replay the returned result. Trace scout/research/prototype/design/codify handoffs through their actual outputs. Preserve failed findings and do not force irrelevant methods into ordinary tasks. |
+| Packaged tools and hooks | Drive `job.py` through run, attach, wait, log, timeout and cancellation. Exercise `probe.py` on present, absent, oversized and invalid input. Check `guard.py` decisions and the opt-in hook configuration lifecycle against a scratch profile. |
+| Vendor adapters | Exercise local sync, pin checking and a stale-patch refusal. Trace a named handoff from a vendored leaf to its shipped method. Record upstream checks and network refresh separately. |
+| Mission execution | Exercise the controller's ready, dispatch, verify and reconcile transitions. Distinguish protocol fixtures, a live authenticated turn and opt-in Temporal recovery. |
 | Installer | `check`, `install`, `verify`, `restore`, `recover`, the shell wrapper, no-op update, drift/replacement, unmanaged collisions, exact legacy retirement, permissions, locks and interruption. Inspect installed bytes, modes, preserved files and backups. |
 | Release | `build`, `verify`, `unpack`, `qualify`: version/notes, committed source, reproducibility, inventory/checksum/modes, malformed/truncated/oversized data, output collisions, real bundle installation, upgrade and rollback. Bind receipts to exact archive bytes. |
 | Local landing | `init`, `submit`, `status`, `run`, `retry`, `recover`: direct and queued work, dependency versions, pins, real rebase/fast-forward, contention, failed/stale checks, conflicts and interrupted/uncertain outcomes. Preserve useful work. |
@@ -38,10 +41,11 @@ configuration edits and keep their preservation claim unverified until reconcile
 | Execution and portability | Use the architectural execution route. Name native uv Python versus Linux Insula. Record admitted dependencies and exercise actual program behavior per platform. A Linux help/export smoke test does not qualify Git landing or Python installation. |
 | Distribution and promotion | Prepare durable artifacts, checksums, notes and receipts. Actual publication/download integrity needs an authorized destination and publication authority; do not invent a remote, overwrite a version or publish merely to close a row. |
 
-The method inventory currently includes `phi9t`, scout, understand, explain, research,
-design, prototype, benchmark, codify, debug, correct, bootstrap, verify, review
-and land. Discover the directories again on each run; this list is not an
-immutable registry.
+Inventory the current source before each run. From the repository root,
+`git ls-files ':(glob)skills/*/SKILL.md'` lists the package entrypoints.
+`git ls-files ':(glob)skills/**/SKILL.md'` includes the vendored leaves.
+Match these paths to what each runtime discovered. Group unexercised leaves
+by package when they share an outcome.
 
 ## Coverage and completion
 

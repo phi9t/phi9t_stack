@@ -15,12 +15,14 @@ vendor patch mechanism for pointers needed on direct entry.
 ** Tasks
 *** ACTIVE Route planning and implementation handoffs
 - Verify through a scratch install, a direct-leaf review, and the router.
-*** TODO Repair bounded log reads
+*** ACTIVE Repair bounded log reads
 - Verify the stalled continuation, a successful retry, and invalid input
   through the installed command.
-*** TODO Qualify and land
+*** ACTIVE Qualify and land
 - Run the repository gate and scratch journeys. Record runtime observations
   and coverage limits in docs/evidence.
 ** Resume
-Codex owns the task worktree. The baseline is main at 880ad15. A direct
-review trial uses a frozen copy of the reader so each runtime sees the same bug.
+The review trial passed in Codex and TRAE on the routing change at c15d87a.
+Both opened the adapter and reviewer and returned the reproduced defect from
+the frozen reader. The oversize and invalid-window regressions failed against
+880ad15 and pass against the repaired CLI. Codex owns qualification and landing.
