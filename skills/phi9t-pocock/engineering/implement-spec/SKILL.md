@@ -4,6 +4,8 @@ description: "Implement the result of /to-spec and /to-tickets in code."
 disable-model-invocation: true
 ---
 
+On Codex and TRAE CLI, read the [phi9t planning adapter](../../../phi9t/references/pocock-planning.md) first. Its installed skill links, tracker rules and landing procedure apply to the steps below.
+
 You have been provided a spec. This spec should have tickets associated with it, describing how to implement the spec.
 
 The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.

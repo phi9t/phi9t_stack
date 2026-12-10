@@ -36,8 +36,10 @@ skills (`ask-matt`, `code-review`, `diagnosing-bugs`, `grill-me`,
 `research`, `retro`, `tdd`, `teach`, `to-questionnaire`, `triage`, `wait-what`,
 `wizard`) and the frozen `misc`, `deprecated` and `in-progress` buckets are not
 vendored; `tdd` and `teach` come from `pstack` so each skill name appears once.
-The router `SKILL.md` in each package is this repository's own and maps
-Cursor-specific runtime terms to Codex and TRAE CLI.
+The two package routers belong to phi9t. Recorded patches point the Pocock
+planning and implementation leaves to the [runtime adapter](../skills/phi9t/references/pocock-planning.md)
+on direct entry. The handoff patch uses the same adapter to select a location
+the next session can access.
 
 ## Upstream pstack notice
 

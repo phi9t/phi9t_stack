@@ -1,6 +1,6 @@
 ---
 name: phi9t-verify
-description: "Verify research claims and inference derivations, exercise task results through the real interface, or maintain a project behavior map. Use for independent evidence checks and before declaring a result complete."
+description: "Verify research claims and inference derivations, exercise task results and instruction handoffs through their real entrypoints, or maintain a project behavior map. Use for independent evidence checks and before declaring a result complete."
 ---
 
 # Verify the result
@@ -29,6 +29,20 @@ For scout/research reports or conclusions drawn from a prototype, read
 runtime path below. Use both when a conclusion depends on measured behavior.
 Verification is read-only apart from evidence and owned test state unless fixes
 are separately in scope. Report defects without silently changing the candidate.
+
+## Verify an instruction or skill handoff
+
+Give a fresh reader a representative task through the entrypoint people use.
+Decide beforehand what the reader should produce and how to check it. Supply
+the normal inputs and permissions. Keep the expected answer and downstream
+method names out of the prompt when testing route selection.
+
+Inspect the paths the reader actually opened and the work they returned.
+Replay the decisive step. For a direct skill invocation, check that its
+references resolve from the installed package. To test a revision, repeat the
+same task and inputs on both versions. Record navigation failures even when
+the reader eventually finds the answer. Report which path and task the trial
+establishes.
 
 ## Verify executable behavior
 

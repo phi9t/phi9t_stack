@@ -4,6 +4,8 @@ description: Break a plan, spec, or the current conversation into a set of trace
 disable-model-invocation: true
 ---
 
+On Codex and TRAE CLI, read the [phi9t planning adapter](../../../phi9t/references/pocock-planning.md) first. Its installed skill links, tracker rules and landing procedure apply to the steps below.
+
 # To Tickets
 
 Break a plan, spec, or conversation into a set of **tickets**: tracer-bullet vertical slices, each declaring the tickets that **block** it.

@@ -1,102 +1,81 @@
 ---
 name: phi9t
-description: "Use phi9t_stack for an engineering task or to choose its focused methods. Follow the requested explain, review, diagnose or implement scope."
+description: "Use phi9t_stack for an engineering task. Choose a method by the answer, decision or working change the user needs."
 ---
 
 # phi9t
 
-Begin with why the user needs the result, what substantive answer or behavior
-would satisfy that purpose, and what evidence would establish it. Choose methods
-and tools to serve that outcome. Completed searches, checks or commits alone do
-not establish that the user's problem is solved. Keep this proportionate; a small
-task needs no purpose template. Read the target's instructions and current state.
-Use its existing tools and owners. Repository policy controls authority and integration.
+Start with the result the user needs and the observation that would establish
+it. Read the target's instructions and current state. Load
+[phi9t-pstack](../phi9t-pstack/SKILL.md) and apply the practices that fit.
+Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
+people will read. The user's requested scope and the repository's authority
+apply to every handoff.
 
-Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose you
-write for people, including updates, questions, reports, and documents. Use
-the full explain method when the user asks for an explanation.
+## Choose the next method
 
-Load [phi9t-pstack](../phi9t-pstack/SKILL.md) when `phi9t` starts. Apply the
-pstack principles and playbooks that fit the task. Follow the user's scope,
-session permissions, and repository policy when a playbook calls for further
-action.
+Follow the link from this installation. A small fix with a clear cause can go
+straight to the change and its check. When a question is open, pick the row
+that supplies the missing result.
 
-For actual changes, follow [Git workspace hygiene](references/workspaces.md):
-trunk/mainline development, task-owned worktrees, prompt integration of small
-increments, and rebase followed by fast-forward landing for linear history.
+| What the user needs | Start here | What to bring back |
+|---|---|---|
+| Explain known behavior or findings to a reader | [Explain](../phi9t-explain/SKILL.md) | A direct answer and a concrete example |
+| Find how a system works or why it was built this way | [Understand](../phi9t-understand/SKILL.md) | A traced operation, its owner and the evidence for any rationale |
+| Find promising questions in unfamiliar territory | [Scout](../phi9t-scout/SKILL.md) | Ranked leads and the question each would settle |
+| Settle a specific question from primary sources | [Research](../phi9t-research/SKILL.md) | A cited finding, its derivation and limits |
+| See whether an approach actually works | [Prototype](../phi9t-prototype/SKILL.md) | A bounded experiment, its result and the decision it supports |
+| Choose an interface, data model or ownership boundary | [Design](../phi9t-design/SKILL.md) | A caller example and the tradeoff behind the choice |
+| Turn a working recipe into a maintained program | [Codify](../phi9t-codify/SKILL.md) | The production entrypoint exercising the recipe's behavior |
+| Find what causes a failure | [Debug](../phi9t-debug/SKILL.md) | The failing input and its cause. Repair and rerun when requested |
+| Assess a speed, resource or cost claim | [Benchmark](../phi9t-benchmark/SKILL.md) | Matched measurements and the conclusion they support |
+| Review a proposed change | [Review](../phi9t-review/SKILL.md) | Actionable findings tied to the diff, or a clean review with coverage |
+| Check a claim, behavior or instruction | [Verify](../phi9t-verify/SKILL.md) | Direct evidence for the claim and the scope it covers |
+| Make a repo usable from a fresh checkout | [Bootstrap](../phi9t-bootstrap/SKILL.md) | An exercised setup and behavior map |
+| Prevent a recurring mistake | [Correct](../phi9t-correct/SKILL.md) | A change at the cause and a replay of the old failure |
+| Plan decisions, write a spec or implement its tickets | [Pocock](../phi9t-pocock/SKILL.md) | A decision map, verifiable slices or delivered work, as requested |
+| Run a requested multi-agent mission | [Execute](../phi9t-execute/SKILL.md) | Independently checked work from the planner, executor and workers |
+| Salvage or integrate completed work | [Land](../phi9t-land/SKILL.md) | The accepted mainline commit or the pinned candidate and its blocker |
 
-For codebase organization, program/data-model boundaries, execution selection or
-explaining architecture to an MTS, read the shared
-[architectural defaults](references/architecture.md). They own the semantic
-layout, Insula vocabulary and exceptions, program contracts, MTS legibility and
-composition preferences used across these methods.
-For Python implementation or review, also apply its
-[Python engineering principles](references/architecture.md#python-engineering).
+For “why does this retry stall?”, start at the failing caller with Debug.
+For “does this patch fix the retry?”, run that caller against the patch with
+Verify. For “review this retry patch”, use Review and report the consequence
+for callers. Keep a review or diagnosis read-only unless a repair is requested.
+Scout and Prototype can ask Research a specific question and use its answer
+in their own result. Return measured findings to the research or design owner.
 
-Use [phi9t-pocock](../phi9t-pocock/SKILL.md) when the user asks for Wayfinder
-or when a planning effort spans sessions and needs a shared map of open
-decisions.
+## Execute and finish
 
-Choose only the method the current uncertainty calls for:
+- **Architecture and execution.** Use the [architectural defaults](references/architecture.md)
+  for program boundaries, MTS walkthroughs, Insula selection and its native
+  exceptions. Apply its [Python guidance](references/architecture.md#python-engineering)
+  when implementing or reviewing Python.
+- **Changes.** Follow [workspace hygiene](references/workspaces.md). Use a
+  task-owned worktree, verify through the user's entrypoint, and land small
+  increments by rebase and fast-forward under the repository's policy.
+- **Continuation.** Keep purpose, candidate, dirty work, evidence, open
+  questions and the next owner in the existing task record. Update it when the
+  user steers the task. For Git-backed handoffs use the [Org plan lifecycle](references/org-plans.md).
+  Preserve state beyond the execution instance. Reconcile uncertain effects before retry.
+- **Collaboration.** For handoffs and delegated work use [collaboration](references/collaboration.md).
+  Delegate within session authority, use model defaults and check the combined result.
+- **Tools.** Consult the [Codex](references/codex.md) or [TRAE CLI](references/traecli.md)
+  adapter when selecting runtime tools. Use the packaged [job.py](scripts/job.py)
+  for work that outlives a tool call and [probe.py](scripts/probe.py) for file
+  checks, searches and bounded reads. Run the linked script with the managed
+  Python interpreter. From the target project, set `skill_dir` to the
+  directory containing this SKILL.md. For a Python project:
 
-| Need | Method |
-|---|---|
-| Write a clear technical explanation for a reader | [explain](../phi9t-explain/SKILL.md) |
-| Explore unfamiliar ground and identify promising leads | [scout](../phi9t-scout/SKILL.md) |
-| Turn an exploratory recipe into production code | [codify](../phi9t-codify/SKILL.md) |
-| Organize and execute a multi-agent mission | [execute](../phi9t-execute/SKILL.md) |
-| Salvage task code and deliver it to mainline | [land](../phi9t-land/SKILL.md) |
-| Understand behavior, ownership or rationale | [understand](../phi9t-understand/SKILL.md) |
-| Investigate an open question against primary sources | [research](../phi9t-research/SKILL.md) |
-| Choose a consequential interface or architecture | [design](../phi9t-design/SKILL.md) |
-| Reproduce and repair a failure | [debug](../phi9t-debug/SKILL.md) |
-| Assess a change and its downstream effects | [review](../phi9t-review/SKILL.md) |
-| Check facts/derivations, establish behavior or maintain a behavior map | [verify](../phi9t-verify/SKILL.md) |
-| Make a repository usable by the next agent | [bootstrap](../phi9t-bootstrap/SKILL.md) |
-| Eliminate a recurring mistake | [correct](../phi9t-correct/SKILL.md) |
-| Assess a performance claim | [benchmark](../phi9t-benchmark/SKILL.md) |
-| Resolve feasibility or compare concrete alternatives | [prototype](../phi9t-prototype/SKILL.md) |
+  ```sh
+  python "$skill_dir/scripts/job.py" run checks -- python -m unittest discover
+  python "$skill_dir/scripts/job.py" wait checks
+  python "$skill_dir/scripts/probe.py" read README.md --lines 1:40
+  ```
 
-Use scout to find questions worth pursuing, research to establish what the
-evidence supports and prototype to test what needs execution. Scout and prototype
-can call research as a scoped subroutine and retain their own mission ownership.
-Feed measured findings back into the canonical research or
-design note. Choose the next method by the remaining uncertainty, rather than
-requiring every task to pass through a fixed sequence.
+  An absent file or empty search exits successfully. The optional
+  [guard.py](scripts/guard.py) pre-execution hook checks default-branch pushes,
+  raw-address SSH and sleep polling.
 
-For a small change, inspect, change and exercise the result directly. For work
-spanning dependent steps or sessions, keep enough state in the project's existing
-task record for a fresh reader to continue: purpose, candidate and dirty work,
-observations and evidence, unsettled questions, next action and its owner. Update
-it when the user steers the work. Logs preserve history; a handoff selects the
-current state; durable project guidance belongs to AGENTS.md. No new ledger or
-fixed format is required. Task state must outlive the execution instance it
-needs to recover from; an Insula or current context window is not its sole owner. For a Git-backed handoff, follow the [Org plan lifecycle](references/org-plans.md).
-Before retrying an uncertain external effect, reconcile what actually happened.
-
-For handoffs or multi-agent work, read [collaboration](references/collaboration.md).
-Delegate only when session policy permits it and the benefit warrants the cost.
-Use session model defaults; diversity is useful only when it actually exists.
-Keep every delivery unit independently checkable. Coding tasks finish through
-[mainline landing](../phi9t-land/SKILL.md); a ready branch or queue entry does
-not complete delivery. Preserve exact candidates and blockers until landed.
-
-For work that outlives one tool call, start it with
-[`job run <id> -- <cmd>`](scripts/job.py) and block on `job wait <id>` instead
-of sleeping and rereading logs. For file existence, search and bounded reads,
-use [`probe`](scripts/probe.py); absent paths and empty searches are data, not
-failures. [`guard.py`](scripts/guard.py) is the pre-execution hook that denies
-pushing a default branch by name, raw-address SSH and sleep polling.
-
-Runtime details belong in [Codex](references/codex.md) or
-[TRAE CLI](references/traecli.md). Read the relevant adapter when selecting tools,
-not for ordinary engineering decisions. For unavailable tools, use an equivalent
-observable path or report the exact capability gap.
-
-Finish with what changed or what was learned, the observed evidence, remaining
-limits and the actual integration state. Keep the final answer self-contained.
-For coding and executable behavior, use cheap checks for early signals and real
-end-to-end verification for final acceptance of the claimed scope. Otherwise name
-the remaining proof and keep acceptance unverified. For research, verify facts
-against primary evidence and check inference derivations; use experiments when
-the claim requires empirical evidence.
+Finish with the answer or changed behavior, the observation that supports it,
+any missing proof and the actual landing state. Check research claims against
+primary evidence and their derivations. Exercise executable changes end to end.

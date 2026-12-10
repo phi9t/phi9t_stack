@@ -4,6 +4,8 @@ description: "Turn the current conversation into a spec and publish it to the pr
 disable-model-invocation: true
 ---
 
+On Codex and TRAE CLI, read the [phi9t planning adapter](../../../phi9t/references/pocock-planning.md) first. Its installed skill links, tracker rules and landing procedure apply to the steps below.
+
 This skill takes the current conversation context and codebase understanding and produces a spec. Do NOT interview the user; just synthesize what you already know.
 
 The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.

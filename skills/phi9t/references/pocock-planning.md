@@ -1,36 +1,46 @@
-# Clarify decisions and plan tasks
+# Use Pocock methods in Codex and TRAE CLI
 
-Use [Wayfinder](../../phi9t-pocock/engineering/wayfinder/SKILL.md) when an effort needs a shared
-map of decisions across sessions. When the next step is clear, state it and
-keep the plan proportionate. Use [to-tickets](../../phi9t-pocock/engineering/to-tickets/SKILL.md)
-to turn settled decisions into verifiable slices of work.
+Apply the target repository's tracker, worktree and landing policy when using a
+Pocock method. An agent can enter through the package router or open a leaf
+directly. In either case, resolve the leaf's calls to other skills from the
+same installation. Open the linked instructions when the host has no Skill tool.
 
-## Preserve agent agency
+| Call in a Pocock leaf | Installed method | Result for the calling task |
+|---|---|---|
+| `research` | [phi9t-research](../../phi9t-research/SKILL.md) | Record the source-backed answer under the decision it resolves |
+| `prototype` | [phi9t-prototype](../../phi9t-prototype/SKILL.md) | Return the observation that distinguishes the options |
+| `grilling` and `domain-modeling` | [Grilling](../../phi9t-pocock/productivity/grilling/SKILL.md) and [Domain modeling](../../phi9t-pocock/engineering/domain-modeling/SKILL.md) | Settle the material question and use the project's terms |
+| `tdd` | [pstack TDD](../../phi9t-pstack/tdd/SKILL.md) | Exercise the agreed behavior at a practical test seam |
+| `code-review` | [phi9t-review](../../phi9t-review/SKILL.md) | Review the committed change against its ticket and return supported findings |
 
-Treat Pocock's decision-map and ticket mechanics as lightweight scaffolding for
-real ambiguity or multi-session coordination, not mandatory ritual:
+## From a decision to a ticket
 
-- **Questions:** Before asking the user, check what the conversation,
-  repository, or a cheap probe can settle. Use a reasonable default for a
-  reversible choice and state it if it matters. Ask one focused question only
-  when the answer would change scope, an important decision, or the next task.
-  Give your recommendation and tradeoff in a sentence or two. Skip approval
-  quizzes when the user already gave enough direction or asked for autonomous
-  execution.
-- **Wayfinder pacing:** You may resolve multiple small independent decision
-  tickets in one session when context remains clear; do not stop artificially
-  at one ticket per session. Record research findings in the local plan or
-  evidence directory rather than pushing throwaway `research/*` branches.
-- **Spec shape:** Keep `to-spec` concise and contract-driven. Skip boilerplate
-  user-story lists unless user-facing stories genuinely clarify behavior.
-- **Integration:** When running `implement` or `implement-spec`, land verified
-  work linearly onto mainline through [phi9t-land](../../phi9t-land/SKILL.md)
-  (rebase and fast-forward) rather than creating merge commits, and apply `tdd`
-  or review proportionately to risk.
+Use [Wayfinder](../../phi9t-pocock/engineering/wayfinder/SKILL.md) when an effort
+needs a shared map of open decisions. Resolve independent questions together
+when the context permits. Check the conversation, repository or a cheap probe
+first. Choose a reasonable reversible default. Ask one focused question when
+the answer materially changes the scope, design or next task. Include your
+recommendation and its tradeoff.
 
-## Local planning files
+Once the contract is settled, [to-spec](../../phi9t-pocock/engineering/to-spec/SKILL.md)
+captures the behavior and how to check it. Include user stories when they
+clarify the contract. Use [to-tickets](../../phi9t-pocock/engineering/to-tickets/SKILL.md)
+for independently verifiable slices and their dependencies.
 
-For a Git-backed local plan, use the
-[Org plan lifecycle](org-plans.md). Follow the repository's tracker policy
-when it requires a different record or external publication. Use one
-authoritative record for the effort.
+## From a ticket to delivery
+
+Use [implement](../../phi9t-pocock/engineering/implement/SKILL.md) for one
+piece of work and [implement-spec](../../phi9t-pocock/engineering/implement-spec/SKILL.md)
+for the task graph. Preserve the caller's scope. If asked only for the final
+review, inspect the candidate and return findings. For an implementation,
+verify the change, review the committed diff, address confirmed defects and
+land through [phi9t-land](../../phi9t-land/SKILL.md) under repository policy.
+Use task-owned worktrees and rebase followed by fast-forward integration.
+If delegation is unavailable, work ready tickets in dependency order.
+
+For local plans and Git-backed handoffs, use the project's existing tracker
+and the [Org plan lifecycle](org-plans.md). Put decisions, research findings,
+ticket dependencies and resume instructions in that record. A handoff to a
+different checkout needs a recoverable revision and path. Use a temporary
+recap for a same-host handoff when it meets the caller's needs. Sharing work
+externally uses the project's publication policy and the user's authority.

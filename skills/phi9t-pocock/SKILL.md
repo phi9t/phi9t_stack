@@ -9,22 +9,14 @@ Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
 you write for people when working through this adapter.
 
 Curated vendored subset of Matt Pocock's [skills](https://github.com/mattpocock/skills/tree/3e16bfae7f8810fc16e49adce5e7fe0773c79762)
-1.3.2 (MIT; see [LICENSE](LICENSE)), pinned in `vendor.json`. The selected leaves
-are unmodified upstream bytes; refresh them with `scripts/vendor.py`, never by
-editing. Skills that duplicate native `phi9t` or `phi9t-pstack` methods (`tdd`,
-`teach`, `code-review`, `diagnosing-bugs`, `prototype`, `research`, `retro`, `pr`)
-or add heavy standalone ceremony (`ask-matt`, `triage`, `grill-me`,
-`grill-with-docs`, `improve-codebase-architecture`, `wizard`, `to-questionnaire`,
-`wait-what`) are intentionally omitted. Matt's `setup-matt-pocock-skills` writes
-the `docs/agents/*` files this repository's AGENTS.md reads.
+1.3.2. The [MIT license](LICENSE) ships with the package. `vendor.json`
+pins the source and the small patches that connect direct entrypoints to phi9t.
 
-Repository instructions, permissions and landing policy outrank any skill here.
-For phi9t_stack work, [phi9t](../phi9t/SKILL.md) owns workspaces and landing.
-
-For Wayfinder and task planning, read [planning](../phi9t/references/pocock-planning.md)
-before following the upstream method. The adapter governs agency, questions,
-landing, and local planning files. Use the upstream method for the rest of the
-workflow.
+Use the [planning adapter](../phi9t/references/pocock-planning.md) for
+Wayfinder, specs, tickets, implementation and handoffs. It resolves upstream
+skill names to the installed methods and applies the repository's tracker,
+delegation and landing policy. Start with the leaf that produces the requested
+result. For example, a settled ticket can go straight to Implement.
 
 ## Skills
 

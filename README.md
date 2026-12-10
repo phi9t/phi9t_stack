@@ -11,9 +11,13 @@ phi9t entrypoints use the [default voice](skills/phi9t-explain/SKILL.md#default-
 for prose people will read. It combines ASD-STE100-inspired precision with a
 light Hemingway rhythm. Ask directly for a particular voice or format when
 you need one. `phi9t` loads `phi9t-pstack` for the engineering practices that
-fit the task. You can ask for an explanation directly.
+fit the task. Give it the request you would give an engineer.
 
-> $phi9t-explain Why can a worker finish before a task is accepted?
+| Try asking | What you get |
+|---|---|
+| “Why can a worker finish before a task is accepted?” | A traced example showing who runs the check and which state changes. |
+| “Review the retry patch. Can an old caller get stuck?” | A read-only finding with the caller, input and consequence, or a clean review of that path. |
+| “Fix the retry bug in this ticket.” | A repair exercised with the original failing input and delivered under the project's landing policy. |
 
 | Skill | Use it for |
 |---|---|
@@ -33,6 +37,12 @@ fit the task. You can ask for an explanation directly.
 | `phi9t-correct` | Turn recurring mistakes into enforced constraints |
 | `phi9t-benchmark` | Establish or challenge a performance claim |
 | `phi9t-prototype` | Answer a bounded design or runtime question |
+| `phi9t-pocock` | Turn a decision into a spec, tickets and reviewed implementation |
+| `phi9t-pstack` | Apply a pstack engineering practice or playbook |
+
+The [Pocock adapter](skills/phi9t/references/pocock-planning.md) gives the
+installed paths for calls such as `code-review` in Implement and `research` in
+Wayfinder. The planning leaves also link there when invoked directly.
 
 For an unfamiliar area, `$phi9t-scout` returns a map, supported leads and the next
 questions worth investigating. Scout and prototype can call research as a scoped
@@ -135,7 +145,7 @@ this is not a guarantee against power loss or hostile concurrent filesystem edit
 [Release procedure](docs/releases.md) covers versioning, artifacts, promotion and rollback.
 
 ```text
-skills/         fifteen phi9t method packages plus the vendored phi9t-pstack and phi9t-pocock
+skills/         native phi9t method packages plus the vendored phi9t-pstack and phi9t-pocock
                 skill trees (pinned in vendor.json), with conditional references
 scripts/        source validation and reversible installation
 legacy.json     exact identities of retired files (empty by default)
