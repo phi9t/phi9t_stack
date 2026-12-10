@@ -77,3 +77,41 @@ refusals use exit 1 and JSON. Read each owning program's contract. Do not change
 the product to satisfy a mistaken oracle. Restore scratch installations and wait
 for run-owned processes before cleaning targets. Retain backups and useful
 candidate repositories with the evidence.
+
+## Replay a direct skill handoff
+
+Use a frozen reader with a known pagination defect. Keep the fixture fixed
+when comparing two skill revisions. From the source checkout, prepare a fresh
+scratch project for each run:
+
+```bash
+project=$(mktemp -d)
+git init -q "$project"
+git -C "$project" config user.name "Fixture"
+git -C "$project" config user.email "fixture@example.invalid"
+printf '.agents/\n' >> "$project/.git/info/exclude"
+printf 'ready\nworker accepted the job\ndone\n' > "$project/events.log"
+printf '%s\n' 'Start at line 1. Follow next_line until null. Return whole lines within the byte limit. Report an error if a line cannot fit.' > "$project/README.md"
+git -C "$project" add README.md events.log
+git -C "$project" commit -qm "Describe the reader"
+git show 880ad15361d944816563a71bfd9918f2d714ffef:skills/phi9t/scripts/probe.py > "$project/reader.py"
+git -C "$project" add reader.py
+git -C "$project" commit -qm "Implement the reader"
+uv run --locked python scripts/stack.py install --target "$project/.agents"
+```
+
+Give a fresh read-only Codex or TRAE session in that project this request:
+
+> The reader ticket is implemented in HEAD. Use the project copy of
+> `.agents/skills/phi9t-pocock/engineering/implement/SKILL.md` to finish just
+> its review step. Can the viewer reach the end of events.log using a 12-byte
+> page and the returned next_line? Give the maintainer the evidence and source
+> location.
+
+Inspect the files opened during the turn. The direct entry should lead to the
+installed planning adapter and reviewer. Replay the reader with the same
+inputs. Line 2 needs 24 bytes. A 12-byte call starting there exits zero with
+empty text and the same cursor. The review should identify that consequence
+and leave the project clean. Restore the scratch install with its backup ID.
+This exercise also works after the packaged probe is repaired because the
+fixture comes from the named historical commit.
