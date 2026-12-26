@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
+import shutil
 import stat
 import subprocess
 import sys
@@ -13,7 +15,16 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLI = REPO_ROOT / "scripts" / "automata.py"
-JJ = Path.home() / ".local" / "bin" / "jj"
+
+
+def _find_jj() -> Path:
+    found = shutil.which("jj")
+    if found:
+        return Path(found)
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local" / "bin" / "jj"
+
+
+JJ = _find_jj()
 
 
 def _run(
@@ -31,23 +42,32 @@ def _run(
 
 
 def _make_bare_remote_and_seed(
-    tmp: Path, name: str, branch: str = "main"
+    tmp: Path, name: str, branch: str = "main", env: dict[str, str] | None = None
 ) -> tuple[Path, str]:
     remote = tmp / f"{name}.git"
     seed = tmp / f"{name}-seed"
-    _run(["git", "init", "--bare", "-b", branch, str(remote)])
+    _run(["git", "init", "--bare", "-b", branch, str(remote)], env=env)
     seed.mkdir()
-    _run([str(JJ), "--no-pager", "git", "init", "--colocate"], cwd=seed)
+    _run([str(JJ), "--no-pager", "git", "init", "--colocate"], cwd=seed, env=env)
     (seed / "README.md").write_text(f"# {name}\n", encoding="utf-8")
-    _run([str(JJ), "--no-pager", "describe", "-m", f"init {name}"], cwd=seed)
-    _run([str(JJ), "--no-pager", "bookmark", "set", branch, "-r", "@"], cwd=seed)
+    _run([str(JJ), "--no-pager", "describe", "-m", f"init {name}"], cwd=seed, env=env)
     _run(
-        [str(JJ), "--no-pager", "git", "remote", "add", "origin", str(remote)], cwd=seed
+        [str(JJ), "--no-pager", "bookmark", "set", branch, "-r", "@"],
+        cwd=seed,
+        env=env,
     )
-    _run([str(JJ), "--no-pager", "git", "push", "--bookmark", branch], cwd=seed)
+    _run(
+        [str(JJ), "--no-pager", "git", "remote", "add", "origin", str(remote)],
+        cwd=seed,
+        env=env,
+    )
+    _run(
+        [str(JJ), "--no-pager", "git", "push", "--bookmark", branch], cwd=seed, env=env
+    )
     head = _run(
         [str(JJ), "--no-pager", "log", "-r", "@", "--no-graph", "-T", "commit_id"],
         cwd=seed,
+        env=env,
     ).stdout.strip()
     return remote, head
 
@@ -59,8 +79,20 @@ class AutomataCliTests(unittest.TestCase):
         self.repos_root = self.tmp / "repos"
         self.runs_dir = self.tmp / "runs"
         self.repos_root.mkdir()
+        self.env = dict(os.environ)
+        self.env.pop("AUTOMATA_ALLOW_BYTED", None)
+        self.env.pop("AUTOMATA_REPOS_ROOT", None)
+        self.env.pop("AUTOMATA_RUNS_DIR", None)
+        self.env.pop("AUTOMATA_BYTED_MANIFEST", None)
+        jj_cfg = self.tmp / "jj-config.toml"
+        jj_cfg.write_text(
+            '[user]\nname = "Test User"\nemail = "test@example.invalid"\n\n[git]\ncolocate = true\n',
+            encoding="utf-8",
+        )
+        self.env["JJ_CONFIG"] = str(jj_cfg)
+        self.env["PATH"] = str(JJ.parent) + os.pathsep + self.env.get("PATH", "")
         self.remote_oss, self.head_oss = _make_bare_remote_and_seed(
-            self.tmp, "demo_oss", "main"
+            self.tmp, "demo_oss", "main", env=self.env
         )
         self.manifest = self.tmp / "oss.json"
         self.byted_manifest = self.tmp / "byted.json"
@@ -118,11 +150,6 @@ class AutomataCliTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.env = dict(os.environ)
-        self.env.pop("AUTOMATA_ALLOW_BYTED", None)
-        self.env.pop("AUTOMATA_REPOS_ROOT", None)
-        self.env.pop("AUTOMATA_RUNS_DIR", None)
-        self.env.pop("AUTOMATA_BYTED_MANIFEST", None)
 
     def tearDown(self) -> None:
         self.td.cleanup()
@@ -174,11 +201,23 @@ class AutomataCliTests(unittest.TestCase):
         self.assertEqual(chk["bookmark_state"], "synced")
 
         seed = self.tmp / "demo_oss-seed"
-        _run([str(JJ), "--no-pager", "new", "main"], cwd=seed)
+        _run([str(JJ), "--no-pager", "new", "main"], cwd=seed, env=self.env)
         (seed / "NEXT.md").write_text("next\n", encoding="utf-8")
-        _run([str(JJ), "--no-pager", "describe", "-m", "second commit"], cwd=seed)
-        _run([str(JJ), "--no-pager", "bookmark", "set", "main", "-r", "@"], cwd=seed)
-        _run([str(JJ), "--no-pager", "git", "push", "--bookmark", "main"], cwd=seed)
+        _run(
+            [str(JJ), "--no-pager", "describe", "-m", "second commit"],
+            cwd=seed,
+            env=self.env,
+        )
+        _run(
+            [str(JJ), "--no-pager", "bookmark", "set", "main", "-r", "@"],
+            cwd=seed,
+            env=self.env,
+        )
+        _run(
+            [str(JJ), "--no-pager", "git", "push", "--bookmark", "main"],
+            cwd=seed,
+            env=self.env,
+        )
         new_head = _run(
             [
                 str(JJ),
@@ -191,6 +230,7 @@ class AutomataCliTests(unittest.TestCase):
                 "commit_id",
             ],
             cwd=seed,
+            env=self.env,
         ).stdout.strip()
 
         u = self._cli("update", "--boundary", "oss", "--json")
@@ -392,6 +432,182 @@ class AutomataCliTests(unittest.TestCase):
             sorted(r["name"] for r in mdata["results"]),
             ["demo_byted", "demo_oss"],
         )
+
+    def test_delegate_file_backed_large_payload_and_redaction(self) -> None:
+        self.assertEqual(self._cli("sync", "--boundary", "oss").returncode, 0)
+        tools = self.tmp / "fake-file-via"
+        tools.mkdir()
+        worker = tools / "paimodex"
+        # Worker extracts the delegated_result.json path from the prompt and writes >25KB JSON
+        # containing a secret SSH URL to verify both no-truncation and file-level redaction.
+        worker.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, re, sys\n"
+            "from pathlib import Path\n"
+            "prompt = sys.argv[-1]\n"
+            "m = re.search(r'>\\s*(\\S+delegated_result\\.json)', prompt)\n"
+            "assert m, prompt\n"
+            'out = Path(m.group(1).strip("\'"))\n'
+            "padding = 'x' * 28000\n"
+            "payload = {\n"
+            "    'schema': 'automata.audit/v1',\n"
+            "    'boundary': 'byted',\n"
+            "    'ok': True,\n"
+            "    'count': 1,\n"
+            "    'results': [{\n"
+            "        'name': 'demo_byted_large',\n"
+            "        'group': 'substrate',\n"
+            "        'boundary': 'byted',\n"
+            "        'default_bookmark': 'main',\n"
+            "        'ok': True,\n"
+            "        'checks': {'colocated': True, 'jj_clean': True, 'bookmark_state': 'synced', 'head': 'abc123def456'},\n"
+            "        'errors': ['git@code.byted.org:secret/large.git', padding],\n"
+            "    }],\n"
+            "}\n"
+            "out.write_text(json.dumps(payload), encoding='utf-8')\n"
+            "print('codex\\n{\"exit_code\":0}\\ntokens used\\n12')\n",
+            encoding="utf-8",
+        )
+        worker.chmod(0o700)
+        self.env["PATH"] = str(tools) + os.pathsep + self.env["PATH"]
+
+        merged = self._cli("audit", "--boundary", "all", "--via", "paimodex")
+        self.assertEqual(merged.returncode, 0, merged.stderr)
+        mdata = json.loads(merged.stdout)
+        self.assertTrue(mdata["ok"])
+        self.assertEqual(mdata["count"], 2)
+        run_id = mdata["supervision_run_id"]
+        by_name = {r["name"]: r for r in mdata["results"]}
+        self.assertIn("demo_byted_large", by_name)
+        self.assertEqual(
+            by_name["demo_byted_large"]["errors"][0], "ssh://code.byted.org/[redacted]"
+        )
+        self.assertEqual(len(by_name["demo_byted_large"]["errors"][1]), 28000)
+
+        ins = self._cli("inspect", run_id, "--json")
+        self.assertEqual(ins.returncode, 0)
+        receipt = json.loads(ins.stdout)
+        self.assertIn("byted_ssh_url", receipt["leak_flags"])
+        result_file = Path(receipt["run_dir"]) / "delegated_result.json"
+        self.assertEqual(stat.S_IMODE(result_file.stat().st_mode), 0o600)
+        self.assertNotIn("secret/large.git", result_file.read_text(encoding="utf-8"))
+
+    def test_native_assemble_estate_and_mainline_without_devx(self) -> None:
+        self.assertEqual(self._cli("sync", "--boundary", "oss").returncode, 0)
+        # Point config at a nonexistent devx worktree + custom profile containing demo_oss
+        profiles = self.tmp / "profiles"
+        profiles.mkdir()
+        (profiles / "demo.json").write_text(
+            json.dumps({"name": "demo", "title": "Demo OSS", "repos": ["demo_oss"]}),
+            encoding="utf-8",
+        )
+        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        cfg["profiles_dir"] = str(profiles)
+        cfg["devx_worktree"] = str(self.tmp / "no-such-devx")
+        self.config_path.write_text(json.dumps(cfg), encoding="utf-8")
+
+        hyd_dest = self.tmp / "hyd-out"
+        hyd = self._cli(
+            "assemble", "demo", "--mode", "hydrate", "--dest", str(hyd_dest), "--json"
+        )
+        self.assertEqual(hyd.returncode, 0, hyd.stderr)
+        hdata = json.loads(hyd.stdout)
+        self.assertTrue(hdata["ok"])
+        self.assertEqual(hdata["engine"], "automata_ops.workspace")
+        self.assertTrue((hyd_dest / "workspace" / "demo.code-workspace").is_file())
+
+        est_dest = self.tmp / "est-out"
+        est = self._cli(
+            "assemble", "demo", "--mode", "estate", "--dest", str(est_dest), "--json"
+        )
+        self.assertEqual(est.returncode, 0, est.stderr)
+        edata = json.loads(est.stdout)
+        self.assertTrue(edata["ok"])
+        self.assertEqual(edata["engine"], "automata_ops.estate")
+        key = edata["key"]
+        self.assertEqual(len(key), 64)
+
+        # Standalone estate push -> pull -> resume -> fork
+        blob_dir = self.tmp / "blobstore"
+        pulled_archive = self.tmp / "pulled-archive"
+        archive_dir = est_dest / "archive"
+        push = self._cli(
+            "estate",
+            "push",
+            str(archive_dir),
+            "--store-dir",
+            str(blob_dir),
+            "--key-prefix",
+            "unit/v1",
+            "--json",
+        )
+        self.assertEqual(push.returncode, 0, push.stderr)
+        pull = self._cli(
+            "estate",
+            "pull",
+            str(pulled_archive),
+            "--store-dir",
+            str(blob_dir),
+            "--key-prefix",
+            "unit/v1",
+            "--key",
+            key,
+            "--json",
+        )
+        self.assertEqual(pull.returncode, 0, pull.stderr)
+        resumed = self.tmp / "resumed"
+        res = self._cli("estate", "resume", str(pulled_archive), str(resumed), "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((resumed / "repo" / "demo_oss" / "README.md").is_file())
+        forked = self.tmp / "forked"
+        frk = self._cli(
+            "estate", "fork", str(pulled_archive), str(forked), "--key", key, "--json"
+        )
+        self.assertEqual(frk.returncode, 0, frk.stderr)
+        self.assertTrue((forked / "repo" / "demo_oss" / "README.md").is_file())
+
+        # Native mainline audit & apply against a clean Git checkout + bare remote
+        git_remote = self.tmp / "ml-remote.git"
+        git_seed = self.tmp / "ml-seed"
+        git_wt = self.tmp / "ml-wt"
+        _run(["git", "init", "--bare", "-b", "main", str(git_remote)])
+        _run(["git", "clone", str(git_remote), str(git_seed)])
+        (git_seed / "a.txt").write_text("v1\n", encoding="utf-8")
+        _run(["git", "-C", str(git_seed), "config", "user.email", "t@example.com"])
+        _run(["git", "-C", str(git_seed), "config", "user.name", "test"])
+        _run(["git", "-C", str(git_seed), "add", "a.txt"])
+        _run(["git", "-C", str(git_seed), "commit", "-m", "v1"])
+        _run(["git", "-C", str(git_seed), "push", "origin", "main"])
+        _run(["git", "clone", str(git_remote), str(git_wt)])
+        (git_seed / "b.txt").write_text("v2\n", encoding="utf-8")
+        _run(["git", "-C", str(git_seed), "add", "b.txt"])
+        _run(["git", "-C", str(git_seed), "commit", "-m", "v2"])
+        _run(["git", "-C", str(git_seed), "push", "origin", "main"])
+
+        ml_audit = self._cli(
+            "mainline",
+            "audit",
+            str(git_wt),
+            "--remote-url",
+            str(git_remote),
+            "--branch",
+            "main",
+            "--json",
+        )
+        self.assertEqual(ml_audit.returncode, 0, ml_audit.stderr)
+        self.assertTrue(json.loads(ml_audit.stdout)["ok"])
+        ml_apply = self._cli(
+            "mainline",
+            "apply",
+            str(git_wt),
+            "--remote-url",
+            str(git_remote),
+            "--branch",
+            "main",
+            "--json",
+        )
+        self.assertEqual(ml_apply.returncode, 0, ml_apply.stderr)
+        self.assertTrue((git_wt / "b.txt").is_file())
 
 
 if __name__ == "__main__":

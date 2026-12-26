@@ -16,6 +16,12 @@ _HOME = tempfile.mkdtemp(prefix="phi9t-test-home-")
 atexit.register(shutil.rmtree, _HOME, True)
 os.environ["HOME"] = _HOME
 os.environ["XDG_CONFIG_HOME"] = os.path.join(_HOME, ".config")
+_JJ_CONFIG = Path(_HOME) / ".config" / "jj" / "config.toml"
+_JJ_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+_JJ_CONFIG.write_text(
+    '[user]\nname = "Test User"\nemail = "test@example.invalid"\n\n[git]\ncolocate = true\n',
+    encoding="utf-8",
+)
 os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
 os.environ["GIT_TERMINAL_PROMPT"] = "0"
 

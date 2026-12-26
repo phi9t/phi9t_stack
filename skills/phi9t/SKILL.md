@@ -36,6 +36,7 @@ that supplies the missing result.
 | Plan decisions, write a spec or implement its tickets | [Pocock](../phi9t-pocock/SKILL.md) | A decision map, verifiable slices or delivered work, as requested |
 | Run a requested multi-agent mission | [Execute](../phi9t-execute/SKILL.md) | Independently checked work from the planner, executor and workers |
 | Salvage or integrate completed work | [Land](../phi9t-land/SKILL.md) | The accepted mainline commit or the pinned candidate and its blocker |
+| Verify zero secrets or internal leaks before OSS export or push | [Scrub](../phi9t-scrub/SKILL.md) | A non-leaking scrub receipt across files, archives and history |
 
 For “why does this retry stall?”, start at the failing caller with Debug.
 For “does this patch fix the retry?”, run that caller against the patch with

@@ -33,14 +33,21 @@ skillset definition; method entrypoints link to it instead of copying its rules.
 - `skills/phi9t-land/scripts/land.py` owns the cooperative local landing lane,
   queue records, candidate pins and recovery. It does not own agent scheduling
   or remote publication. Its CLI behavior is exercised in `tests/test_landing.py`.
+- `skills/phi9t-scrub/scripts/scrub.py` owns the policy-driven, non-leaking
+  secret and internal-data scrubber across files, symlinks, archives, diffs and
+  VCS history. Private org policies stay outside this repository. Its CLI
+  behavior is exercised in `tests/test_scrub.py`.
 - `docs/verification.md` owns the behavior map. Run receipts belong in dated
   evidence notes, separate from the stable recipes.
 - `legacy.json` records exact pre-rebuild identities. Retire only matching files;
   modified legacy content belongs to the user and must remain intact.
-- `cohort/oss.json`, `cohort/profiles/*.json`, and `scripts/automata.py` own the
-  OSS cohort manifest, semantic workspace profiles, and supervised delegation CLI
-  for authorized ByteDance workers (`paimodex`, `inkodex`, `dsrv`, `qwendo`,
-  `mustang`). Private `code.byted.org` overlays never enter this repository.
+- `cohort/oss.json`, `cohort/profiles/*.json`, `scripts/automata.py`,
+  `scripts/automata_ops/`, `formal/`, and `scripts/run-tlc.sh` own the OSS
+  cohort manifest, semantic workspace profiles, native workspace hydration,
+  estate snapshot/resume/fork/blobstore, mainline reconciliation, formal
+  hydration model, and supervised delegation CLI for authorized ByteDance
+  workers (`paimodex`, `inkodex`, `dsrv`, `qwendo`, `mustang`). Private
+  `code.byted.org` overlays never enter this repository.
 
 ## Changes
 

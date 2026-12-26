@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from automata_ops import LocalFilesystemBlobStore, estate, mainline, workspace
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "automata" / "config.json"
@@ -793,6 +795,19 @@ def _build_worker_cmd(
     return cmd, resolved_model, None
 
 
+def _write_receipt_artifacts(run_dir: Path, receipt: dict[str, Any]) -> None:
+    _atomic_write(run_dir / "receipt.json", json.dumps(receipt, indent=2) + "\n")
+    _atomic_write(
+        run_dir / "summary.md",
+        f"# Run {receipt['run_id']}\n\n"
+        f"- **Worker:** `{receipt['worker']}` (`{receipt.get('model')}`)\n"
+        f"- **Scope:** `{receipt['scope']}`\n"
+        f"- **Verdict:** `{receipt['verdict']}` (exit `{receipt['exit_code']}`, `{receipt['duration_s']}s`)\n"
+        f"- **Leak flags:** `{', '.join(receipt['leak_flags']) or 'none'}`\n\n"
+        f"{receipt['sanitized_summary']}\n",
+    )
+
+
 def _run_supervised_delegation(
     cfg: dict[str, Any],
     worker: str,
@@ -801,9 +816,16 @@ def _run_supervised_delegation(
     timeout: int = 300,
     model: str | None = None,
     verify_cmd: str | None = None,
+    prompt_builder: Callable[[Path], str] | None = None,
 ) -> dict[str, Any]:
-    cmd, resolved_model, err = _build_worker_cmd(worker, prompt, model=model)
+    runs_dir: Path = cfg["runs_dir"]
+    run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{worker}-{uuid.uuid4().hex[:6]}"
+    run_dir = runs_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    effective_prompt = prompt_builder(run_dir) if prompt_builder is not None else prompt
+    cmd, resolved_model, err = _build_worker_cmd(worker, effective_prompt, model=model)
     if err is not None or cmd is None:
+        shutil.rmtree(run_dir, ignore_errors=True)
         return {
             "schema": "automata.delegation/v1",
             "ok": False,
@@ -813,13 +835,8 @@ def _run_supervised_delegation(
             "error": err or "worker command unavailable",
         }
 
-    runs_dir: Path = cfg["runs_dir"]
-    run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{worker}-{uuid.uuid4().hex[:6]}"
-    run_dir = runs_dir / run_id
-    run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-
     started_at = _utc_now()
-    prompt_sanitized, prompt_flags = _sanitize_text(prompt)
+    prompt_sanitized, prompt_flags = _sanitize_text(effective_prompt)
     run_meta = {
         "schema": "automata.run/v1",
         "run_id": run_id,
@@ -930,16 +947,7 @@ def _run_supervised_delegation(
         "run_dir": str(run_dir),
         "sanitized_summary": sanitized_summary,
     }
-    _atomic_write(run_dir / "receipt.json", json.dumps(receipt, indent=2) + "\n")
-    _atomic_write(
-        run_dir / "summary.md",
-        f"# Run {run_id}\n\n"
-        f"- **Worker:** `{worker}` (`{resolved_model}`)\n"
-        f"- **Scope:** `{scope}`\n"
-        f"- **Verdict:** `{verdict}` (exit `{exit_code}`, `{duration_s}s`)\n"
-        f"- **Leak flags:** `{', '.join(receipt['leak_flags']) or 'none'}`\n\n"
-        f"{sanitized_summary}\n",
-    )
+    _write_receipt_artifacts(run_dir, receipt)
     run_meta["status"] = verdict
     run_meta["finished_at"] = finished_at
     _atomic_write(run_dir / "run.json", json.dumps(run_meta, indent=2) + "\n")
@@ -1020,19 +1028,52 @@ def _delegate_byted_subcommand(
     if extra_args:
         cmd_parts.extend(extra_args)
     shell_cmd = " ".join(sh_quote(p) for p in cmd_parts)
-    prompt = (
-        f"Run ONLY this exact command and return ONLY its raw JSON stdout "
-        f"(no extra commentary, no private URLs, no secrets):\n\n{shell_cmd}\n"
-    )
+
+    def _build_prompt(run_dir: Path) -> str:
+        result_path = run_dir / "delegated_result.json"
+        wrapped = (
+            f"{shell_cmd} > {sh_quote(str(result_path))}; "
+            'rc=$?; printf \'{"exit_code":%d}\\n\' "$rc"'
+        )
+        return (
+            f"Run ONLY this exact shell command and return ONLY its tiny "
+            f'{{"exit_code": ...}} line (never print the file contents, '
+            f"no extra commentary, no private URLs, no secrets):\n\n{wrapped}\n"
+        )
+
     receipt = _run_supervised_delegation(
         cfg=cfg,
         worker=worker,
-        prompt=prompt,
+        prompt="",
         scope=f"automata:{subcmd}:byted",
         timeout=timeout,
+        prompt_builder=_build_prompt,
     )
     if not receipt.get("ok"):
         return None, receipt
+    run_dir_str = receipt.get("run_dir")
+    if run_dir_str:
+        run_dir = Path(run_dir_str)
+        result_path = run_dir / "delegated_result.json"
+        if result_path.is_file():
+            raw_text = result_path.read_text(encoding="utf-8")
+            sanitized_text, file_flags = _sanitize_text(raw_text)
+            if file_flags:
+                merged_flags = sorted(
+                    set(receipt.get("leak_flags") or []).union(file_flags)
+                )
+                receipt["leak_flags"] = merged_flags
+                _atomic_write(result_path, sanitized_text, mode=0o600)
+                _write_receipt_artifacts(run_dir, receipt)
+            else:
+                os.chmod(result_path, 0o600)
+            try:
+                obj = json.loads(sanitized_text)
+            except ValueError:
+                return None, receipt
+            if isinstance(obj, dict):
+                return obj, receipt
+            return None, receipt
     parsed = _extract_json_object(receipt.get("sanitized_summary", ""))
     return parsed, receipt
 
@@ -1522,9 +1563,11 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     devx_wt: Path = cfg["devx_worktree"]
     add(
-        "devx_colocate_worktree",
-        devx_wt.is_dir(),
-        str(devx_wt) if devx_wt.is_dir() else "missing",
+        "devx_colocate_worktree_optional",
+        True,
+        str(devx_wt)
+        if devx_wt.is_dir()
+        else "absent (optional; native automata_ops active)",
     )
 
     du = shutil.disk_usage(
@@ -1617,19 +1660,29 @@ def cmd_hydrate_profile(args: argparse.Namespace) -> int:
     return 0
 
 
-def _devx_cmd(worktree: Path) -> tuple[list[str], dict[str, str]]:
-    env = _base_env()
-    env["PYTHONPATH"] = str(worktree)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    script = worktree / "scripts" / "devx"
-    venv_py = worktree / ".venv" / "bin" / "python"
-    if not venv_py.is_file():
-        venv_py = worktree.parent.parent / ".venv" / "bin" / "python"
-    if venv_py.is_file() and script.is_file():
-        return [str(venv_py), str(script)], env
-    if script.is_file():
-        return [sys.executable, str(script)], env
-    return ["devx"], env
+def _resolve_estate_key(archive_dir: Path, explicit_key: str | None) -> str:
+    if explicit_key:
+        return explicit_key
+    candidates = sorted(
+        p.name
+        for p in archive_dir.iterdir()
+        if p.is_file() and re.fullmatch(r"[a-f0-9]{64}", p.name)
+    )
+    if len(candidates) == 1:
+        return candidates[0]
+    raise ValueError(
+        f"expected --key (found {len(candidates)} manifest files in {archive_dir})"
+    )
+
+
+def _blob_store_root(store_dir: str, key_prefix: str | None) -> Path:
+    root = Path(store_dir).resolve()
+    if not key_prefix:
+        return root
+    prefix = Path(key_prefix)
+    if prefix.is_absolute() or ".." in prefix.parts or "\\" in key_prefix:
+        raise ValueError("invalid --key-prefix")
+    return root / prefix
 
 
 def cmd_assemble(args: argparse.Namespace) -> int:
@@ -1646,36 +1699,41 @@ def cmd_assemble(args: argparse.Namespace) -> int:
         else cfg["repos_root"].parent / "sandbox" / f"assemble-{args.profile}"
     )
     dest.mkdir(parents=True, exist_ok=True)
-    devx_wt = Path(args.devx_worktree) if args.devx_worktree else cfg["devx_worktree"]
-    devx_base, env = _devx_cmd(devx_wt)
 
     if args.mode == "hydrate":
+        ws_dir = dest / "workspace"
+        if ws_dir.is_symlink():
+            ws_dir.unlink()
+        elif ws_dir.exists():
+            shutil.rmtree(ws_dir)
         profile_file = dest / "profile.json"
         profile_file.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
-        ws_dir = dest / "workspace"
-        cmd = [
-            *devx_base,
-            "workspace",
-            "hydrate",
-            "--profile",
-            str(profile_file),
-            "--checkout-root",
-            str(root.resolve()),
-            "--output",
-            str(ws_dir),
-        ]
-        run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
-        payload = {
+        try:
+            workspace_file = workspace.hydrate(
+                root.resolve(),
+                ws_dir,
+                profile=profile,
+            )
+            ok = True
+            exit_code = 0
+            err_msg = ""
+            out_msg = str(workspace_file)
+        except Exception as exc:
+            ok = False
+            exit_code = 1
+            err_msg = str(exc)
+            out_msg = ""
+        payload: dict[str, Any] = {
             "schema": "automata.assemble/v1",
             "mode": "hydrate",
+            "engine": "automata_ops.workspace",
             "profile": args.profile,
             "repo_count": len(profile["repositories"]),
             "dest": str(dest),
-            "devx_worktree": str(devx_wt),
-            "ok": run.returncode == 0,
-            "exit_code": run.returncode,
-            "stdout": run.stdout.strip()[:1000],
-            "stderr": run.stderr.strip()[:1000],
+            "ok": ok,
+            "exit_code": exit_code,
+            "stdout": out_msg[:1000],
+            "stderr": err_msg[:1000],
         }
         if args.json:
             print(json.dumps(payload, indent=2))
@@ -1716,38 +1774,176 @@ def cmd_assemble(args: argparse.Namespace) -> int:
         shutil.copytree(src, repo_stage / src.name, symlinks=True)
         staged.append(src.name)
 
-    cmd = [
-        *devx_base,
-        "estate",
-        "snapshot",
-        str(archive_dir),
-        str(estate_src),
-        *(f"repo/{name}" for name in staged),
-    ]
-    run = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
+    try:
+        key = estate.snapshot(
+            estate_src,
+            archive_dir,
+            [f"repo/{name}" for name in staged],
+        )
+        ok = True
+        exit_code = 0
+        err_msg = ""
+    except Exception as exc:
+        key = ""
+        ok = False
+        exit_code = 1
+        err_msg = str(exc)
     payload = {
         "schema": "automata.assemble/v1",
         "mode": "estate",
+        "engine": "automata_ops.estate",
         "profile": args.profile,
         "repos": staged,
         "repo_count": len(staged),
+        "key": key,
         "dest": str(dest),
-        "devx_worktree": str(devx_wt),
-        "ok": run.returncode == 0,
-        "exit_code": run.returncode,
-        "stdout": run.stdout.strip()[:1000],
-        "stderr": run.stderr.strip()[:1000],
+        "ok": ok,
+        "exit_code": exit_code,
+        "stdout": key,
+        "stderr": err_msg[:1000],
     }
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
         tag = "OK" if payload["ok"] else "FAIL"
         print(
-            f"{tag} estate snapshot {args.profile} ({len(staged)} repos) -> {archive_dir}"
+            f"{tag} estate snapshot {args.profile} ({len(staged)} repos) -> {archive_dir} key={key}"
         )
         if not payload["ok"] and payload["stderr"]:
             print(payload["stderr"], file=sys.stderr)
     return 0 if payload["ok"] else 1
+
+
+def cmd_estate(args: argparse.Namespace) -> int:
+    action = args.estate_action
+    archive_dir = Path(args.archive_dir)
+    try:
+        if action == "snapshot":
+            key = estate.snapshot(
+                Path(args.source_root), archive_dir, list(args.selections)
+            )
+            payload: dict[str, Any] = {
+                "schema": "automata.estate/v1",
+                "action": "snapshot",
+                "archive_dir": str(archive_dir),
+                "key": key,
+                "ok": True,
+            }
+        elif action == "resume":
+            key = _resolve_estate_key(archive_dir, args.key)
+            estate.resume(archive_dir, key, Path(args.dest_root))
+            payload = {
+                "schema": "automata.estate/v1",
+                "action": "resume",
+                "archive_dir": str(archive_dir),
+                "key": key,
+                "dest_root": str(args.dest_root),
+                "ok": True,
+            }
+        elif action == "fork":
+            key = _resolve_estate_key(archive_dir, args.key)
+            estate.fork(archive_dir, key, Path(args.dest_root))
+            payload = {
+                "schema": "automata.estate/v1",
+                "action": "fork",
+                "archive_dir": str(archive_dir),
+                "key": key,
+                "dest_root": str(args.dest_root),
+                "ok": True,
+            }
+        elif action == "push":
+            key = _resolve_estate_key(archive_dir, args.key)
+            store = LocalFilesystemBlobStore(
+                _blob_store_root(args.store_dir, args.key_prefix)
+            )
+            estate.push(archive_dir, key, store)
+            payload = {
+                "schema": "automata.estate/v1",
+                "action": "push",
+                "archive_dir": str(archive_dir),
+                "key": key,
+                "store_dir": str(args.store_dir),
+                "key_prefix": args.key_prefix or "",
+                "ok": True,
+            }
+        elif action == "pull":
+            if not args.key:
+                raise ValueError("estate pull requires --key <sha256>")
+            key = args.key
+            store = LocalFilesystemBlobStore(
+                _blob_store_root(args.store_dir, args.key_prefix)
+            )
+            estate.pull(archive_dir, key, store)
+            payload = {
+                "schema": "automata.estate/v1",
+                "action": "pull",
+                "archive_dir": str(archive_dir),
+                "key": key,
+                "store_dir": str(args.store_dir),
+                "key_prefix": args.key_prefix or "",
+                "ok": True,
+            }
+        else:
+            raise ValueError(f"unknown estate action: {action}")
+    except Exception as exc:
+        err_payload = {
+            "schema": "automata.estate/v1",
+            "action": action,
+            "ok": False,
+            "error": str(exc),
+        }
+        if args.json:
+            print(json.dumps(err_payload, indent=2))
+        else:
+            print(f"FAIL estate {action}: {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"OK estate {action} key={payload['key']}")
+    return 0
+
+
+def cmd_mainline(args: argparse.Namespace) -> int:
+    action = args.mainline_action
+    apply_changes = action == "apply"
+    bundle = Path(args.bundle) if args.bundle else None
+    try:
+        result = mainline.reconcile(
+            Path(args.repo_path),
+            expected_url=args.remote_url,
+            branch=args.branch,
+            bundle=bundle,
+            revision=args.rev,
+            apply=apply_changes,
+        )
+        ok = True
+        err_msg = ""
+    except Exception as exc:
+        result = {}
+        ok = False
+        err_msg = str(exc)
+    payload: dict[str, Any] = {
+        "schema": "automata.mainline/v1",
+        "action": action,
+        "repo_path": str(args.repo_path),
+        "branch": args.branch,
+        "ok": ok,
+        "result": result,
+    }
+    if not ok:
+        payload["error"] = err_msg
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        if ok:
+            print(
+                f"OK mainline {action} branch={args.branch} status={result.get('status', '-')}"
+            )
+        else:
+            print(f"FAIL mainline {action}: {err_msg}", file=sys.stderr)
+    return 0 if ok else 1
 
 
 def cmd_path(args: argparse.Namespace) -> int:
@@ -2099,16 +2295,70 @@ def main() -> int:
 
     p_asm = sub.add_parser(
         "assemble",
-        help="Assemble a devx workspace (hydrate or estate snapshot) from a profile",
+        help="Assemble a workspace (hydrate or estate snapshot) natively via automata_ops",
     )
     p_asm.add_argument("profile", help="Profile name in cohort/profiles/")
     p_asm.add_argument("--mode", choices=("hydrate", "estate"), default="hydrate")
     p_asm.add_argument("--root", help="Checkout root directory")
     p_asm.add_argument("--dest", help="Output directory")
-    p_asm.add_argument("--devx-worktree", help="Override devx worktree path")
+    p_asm.add_argument(
+        "--devx-worktree", help="Deprecated/unused (native automata_ops is default)"
+    )
     p_asm.add_argument("--allow-byted", action="store_true")
     p_asm.add_argument("--json", action="store_true")
     p_asm.set_defaults(func=cmd_assemble)
+
+    p_est = sub.add_parser(
+        "estate",
+        help="Native content-addressed estate snapshot/resume/fork/push/pull",
+    )
+    est_sub = p_est.add_subparsers(dest="estate_action", required=True)
+    p_est_snap = est_sub.add_parser(
+        "snapshot", help="Capture a content-addressed snapshot"
+    )
+    p_est_snap.add_argument("archive_dir")
+    p_est_snap.add_argument("source_root")
+    p_est_snap.add_argument("selections", nargs="+")
+    p_est_snap.add_argument("--json", action="store_true")
+    p_est_snap.set_defaults(func=cmd_estate)
+
+    for est_act in ("resume", "fork"):
+        p_est_rf = est_sub.add_parser(
+            est_act, help=f"{est_act.title()} a snapshot into a fresh directory"
+        )
+        p_est_rf.add_argument("archive_dir")
+        p_est_rf.add_argument("dest_root")
+        p_est_rf.add_argument("--key", help="64-hex snapshot manifest digest")
+        p_est_rf.add_argument("--json", action="store_true")
+        p_est_rf.set_defaults(func=cmd_estate)
+
+    for est_act in ("push", "pull"):
+        p_est_pp = est_sub.add_parser(
+            est_act, help=f"{est_act.title()} snapshot via LocalFilesystemBlobStore"
+        )
+        p_est_pp.add_argument("archive_dir")
+        p_est_pp.add_argument("--store-dir", required=True)
+        p_est_pp.add_argument("--key-prefix", default="")
+        p_est_pp.add_argument("--key", help="64-hex snapshot manifest digest")
+        p_est_pp.add_argument("--json", action="store_true")
+        p_est_pp.set_defaults(func=cmd_estate)
+
+    p_ml = sub.add_parser(
+        "mainline",
+        help="Audit or apply guarded Git fast-forward reconciliation",
+    )
+    ml_sub = p_ml.add_subparsers(dest="mainline_action", required=True)
+    for ml_act in ("audit", "apply"):
+        p_ml_cmd = ml_sub.add_parser(
+            ml_act, help=f"{ml_act.title()} mainline reconciliation"
+        )
+        p_ml_cmd.add_argument("repo_path")
+        p_ml_cmd.add_argument("--remote-url", default=None)
+        p_ml_cmd.add_argument("--branch", required=True)
+        p_ml_cmd.add_argument("--bundle", default=None)
+        p_ml_cmd.add_argument("--rev", default=None)
+        p_ml_cmd.add_argument("--json", action="store_true")
+        p_ml_cmd.set_defaults(func=cmd_mainline)
 
     p_path = sub.add_parser("path", help="Print absolute path to a repo checkout")
     p_path.add_argument("repo")
