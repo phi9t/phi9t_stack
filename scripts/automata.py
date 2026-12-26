@@ -21,7 +21,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from automata_ops import LocalFilesystemBlobStore, estate, mainline, workspace
+from automata_ops import (
+    LocalFilesystemBlobStore,
+    SubprocessBlobStore,
+    estate,
+    mainline,
+    workspace,
+)
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
@@ -106,6 +112,16 @@ def _load_runtime_config(args: argparse.Namespace) -> dict[str, Any]:
     env_repos = os.environ.get("AUTOMATA_REPOS_ROOT")
     env_runs = os.environ.get("AUTOMATA_RUNS_DIR")
     env_byted = os.environ.get("AUTOMATA_BYTED_MANIFEST")
+    providers = list(cfg.get("providers") or [])
+    cli_provider = getattr(args, "provider", None)
+    if cli_provider:
+        providers.append(
+            {
+                "name": Path(cli_provider).resolve().parent.name,
+                "boundary": "byted",
+                "provider_manifest": str(cli_provider),
+            }
+        )
     return {
         "config_path": str(cfg_path),
         "repos_root": Path(
@@ -126,6 +142,7 @@ def _load_runtime_config(args: argparse.Namespace) -> dict[str, Any]:
             else None
         ),
         "devx_worktree": Path(cfg.get("devx_worktree") or str(DEFAULT_DEVX_WORKTREE)),
+        "providers": providers,
     }
 
 
@@ -176,6 +193,117 @@ def _read_manifest_file(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _resolve_contained_path(root: Path, rel: str, label: str) -> Path:
+    if (
+        not isinstance(rel, str)
+        or not rel
+        or "\\" in rel
+        or "\0" in rel
+        or Path(rel).is_absolute()
+    ):
+        raise ValueError(f"invalid provider {label} path")
+    resolved_root = root.resolve()
+    candidate = (resolved_root / rel).resolve()
+    if not candidate.is_relative_to(resolved_root):
+        raise ValueError(f"provider {label} path escapes provider root")
+    return candidate
+
+
+def _load_provider_manifest(
+    manifest_path: Path, expected_name: str | None = None
+) -> dict[str, Any]:
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("schema") != "automata.provider/v1":
+        raise ValueError("invalid provider schema (expected automata.provider/v1)")
+    name = data.get("name")
+    boundary = data.get("boundary")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("provider name must be a non-empty string")
+    if not isinstance(boundary, str) or not boundary.strip():
+        raise ValueError("provider boundary must be a non-empty string")
+    root = manifest_path.resolve().parent
+    manifest_file: Path | None = None
+    if data.get("manifest") is not None:
+        manifest_file = _resolve_contained_path(root, data["manifest"], "manifest")
+    profiles_dir: Path | None = None
+    if data.get("profiles_dir") is not None:
+        profiles_dir = _resolve_contained_path(
+            root, data["profiles_dir"], "profiles_dir"
+        )
+    workers = data.get("authorized_workers", [])
+    if not isinstance(workers, list) or not all(
+        isinstance(w, str) and w.strip() for w in workers
+    ):
+        raise ValueError("provider authorized_workers must be a list of strings")
+    raw_stores = data.get("blobstores", {})
+    if not isinstance(raw_stores, dict):
+        raise ValueError("provider blobstores must be an object")
+    blobstores: dict[str, dict[str, Any]] = {}
+    for store_name, spec in raw_stores.items():
+        if not isinstance(store_name, str) or not store_name.strip():
+            raise ValueError("invalid blobstore name")
+        if not isinstance(spec, dict):
+            raise ValueError(f"invalid blobstore entry: {store_name}")
+        cmd = spec.get("command")
+        if (
+            not isinstance(cmd, list)
+            or not cmd
+            or not all(isinstance(tok, str) and tok for tok in cmd)
+        ):
+            raise ValueError(f"invalid blobstore command: {store_name}")
+        resolved_cmd: list[str] = []
+        for tok in cmd:
+            if tok.startswith("./"):
+                resolved_cmd.append(
+                    str(
+                        _resolve_contained_path(
+                            root, tok[2:], f"blobstore:{store_name}"
+                        )
+                    )
+                )
+            else:
+                resolved_cmd.append(tok)
+        blobstores[store_name] = {"command": resolved_cmd, "cwd": root}
+    return {
+        "name": name.strip() or (expected_name or "unknown"),
+        "boundary": boundary.strip(),
+        "status": "loaded",
+        "loaded": True,
+        "root": root,
+        "manifest": manifest_file,
+        "profiles_dir": profiles_dir,
+        "authorized_workers": [w.strip() for w in workers],
+        "blobstores": blobstores,
+    }
+
+
+def _load_providers(cfg: dict[str, Any], allow_byted: bool) -> list[dict[str, Any]]:
+    """Load configured providers without ever opening/stat'ing restricted ones."""
+    results: list[dict[str, Any]] = []
+    for entry in cfg.get("providers") or []:
+        if not isinstance(entry, dict):
+            continue
+        pname = str(entry.get("name") or "unknown")
+        pboundary = str(entry.get("boundary") or "byted")
+        pmanifest = entry.get("provider_manifest")
+        if not pmanifest:
+            continue
+        if pboundary == "byted" and not allow_byted:
+            results.append(
+                {
+                    "name": pname,
+                    "boundary": pboundary,
+                    "status": "delegated",
+                    "loaded": False,
+                }
+            )
+            continue
+        results.append(
+            _load_provider_manifest(Path(str(pmanifest)), expected_name=pname)
+        )
+    return results
+
+
 def _load_manifest(
     cfg: dict[str, Any], allow_byted: bool
 ) -> tuple[Path, list[dict[str, Any]]]:
@@ -186,16 +314,27 @@ def _load_manifest(
     if str(cfg["oss_manifest"]) != str(DEFAULT_OSS_MANIFEST) and data.get("repos_root"):
         repos_root = Path(data["repos_root"])
     repos: list[dict[str, Any]] = list(data.get("repos", []))
-    byted_path_obj: Path | None = None
-    if data.get("byted_manifest"):
-        byted_path_obj = Path(data["byted_manifest"])
-    elif cfg.get("byted_manifest"):
-        byted_path_obj = cfg["byted_manifest"]
-    if allow_byted and byted_path_obj and byted_path_obj.is_file():
-        byted_data = _read_manifest_file(byted_path_obj)
+    if allow_byted:
         by_name = {r["name"]: r for r in repos}
-        for entry in byted_data.get("repos", []):
-            by_name[entry["name"]] = entry
+        loaded_from_provider = False
+        for prov in _load_providers(cfg, True):
+            if prov.get("boundary") == "byted" and prov.get("manifest"):
+                mpath: Path = prov["manifest"]
+                if mpath.is_file():
+                    pdata = _read_manifest_file(mpath)
+                    for entry in pdata.get("repos", []):
+                        by_name[entry["name"]] = entry
+                    loaded_from_provider = True
+        if not loaded_from_provider:
+            byted_path_obj: Path | None = None
+            if data.get("byted_manifest"):
+                byted_path_obj = Path(data["byted_manifest"])
+            elif cfg.get("byted_manifest"):
+                byted_path_obj = cfg["byted_manifest"]
+            if byted_path_obj and byted_path_obj.is_file():
+                byted_data = _read_manifest_file(byted_path_obj)
+                for entry in byted_data.get("repos", []):
+                    by_name[entry["name"]] = entry
         repos = list(by_name.values())
     return repos_root, repos
 
@@ -1007,6 +1146,7 @@ def _delegate_byted_subcommand(
     jobs: int,
     extra_args: list[str] | None = None,
     timeout: int = 600,
+    include_boundary: bool = True,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     cli_path = str(Path(__file__).resolve())
     cmd_parts = [
@@ -1014,11 +1154,10 @@ def _delegate_byted_subcommand(
         "--config",
         str(cfg["config_path"]),
         subcmd,
-        "--boundary",
-        "byted",
-        "--allow-byted",
-        "--json",
     ]
+    if include_boundary:
+        cmd_parts.extend(["--boundary", "byted"])
+    cmd_parts.extend(["--allow-byted", "--json"])
     if subcmd in ("status", "audit", "sync", "update", "exec"):
         cmd_parts.extend(["-j", str(jobs)])
     if group:
@@ -1561,13 +1700,17 @@ def cmd_doctor(args: argparse.Namespace) -> int:
                 "valid" if kl.returncode == 0 else "missing or expired",
             )
 
-    devx_wt: Path = cfg["devx_worktree"]
+    configured = [
+        f"{p.get('name', 'unknown')}({p.get('boundary', 'unknown')})"
+        for p in (cfg.get("providers") or [])
+        if isinstance(p, dict)
+    ]
     add(
-        "devx_colocate_worktree_optional",
+        "providers_configured",
         True,
-        str(devx_wt)
-        if devx_wt.is_dir()
-        else "absent (optional; native automata_ops active)",
+        ", ".join(configured)
+        if configured
+        else "none (OSS-only; native automata_ops active)",
     )
 
     du = shutil.disk_usage(
@@ -1595,6 +1738,14 @@ def _resolve_profile(
     profile_name: str, cfg: dict[str, Any], root: Path, allow_byted: bool
 ) -> tuple[dict[str, Any] | None, int | None]:
     json_path = cfg["profiles_dir"] / f"{profile_name}.json"
+    if not json_path.is_file():
+        for prov in _load_providers(cfg, allow_byted):
+            pdir = prov.get("profiles_dir")
+            if pdir is not None:
+                cand = pdir / f"{profile_name}.json"
+                if cand.is_file():
+                    json_path = cand
+                    break
     if not json_path.is_file():
         print(
             json.dumps(
@@ -1814,7 +1965,210 @@ def cmd_assemble(args: argparse.Namespace) -> int:
     return 0 if payload["ok"] else 1
 
 
+def _resolve_blobstore(
+    cfg: dict[str, Any],
+    store_name: str,
+    allow_byted: bool,
+    extra_args: list[str],
+) -> tuple[SubprocessBlobStore | None, int | None]:
+    providers = _load_providers(cfg, allow_byted)
+    for prov in providers:
+        if not prov.get("loaded"):
+            continue
+        spec = (prov.get("blobstores") or {}).get(store_name)
+        if spec is not None:
+            return (
+                SubprocessBlobStore(
+                    spec["command"],
+                    extra_args=extra_args,
+                    cwd=spec["cwd"],
+                ),
+                None,
+            )
+    if not allow_byted and any(
+        p.get("boundary") == "byted" and not p.get("loaded") for p in providers
+    ):
+        return (
+            None,
+            _deny_byted(
+                f"blobstore '{store_name}' may belong to a restricted provider; "
+                "requires --allow-byted or AUTOMATA_ALLOW_BYTED=1."
+            ),
+        )
+    print(
+        json.dumps(
+            {
+                "schema": "automata.error/v1",
+                "error": "blobstore_not_found",
+                "blobstore": store_name,
+            }
+        ),
+        file=sys.stderr,
+    )
+    return None, 1
+
+
+def _summarize_provider(prov: dict[str, Any]) -> dict[str, Any]:
+    if not prov.get("loaded"):
+        return {
+            "name": prov["name"],
+            "boundary": prov["boundary"],
+            "status": prov["status"],
+        }
+    manifest_count = 0
+    mpath: Path | None = prov.get("manifest")
+    if mpath is not None and mpath.is_file():
+        try:
+            manifest_count = len(_read_manifest_file(mpath).get("repos", []))
+        except (OSError, ValueError):
+            manifest_count = 0
+    profiles: list[str] = []
+    pdir: Path | None = prov.get("profiles_dir")
+    if pdir is not None and pdir.is_dir():
+        profiles = sorted(p.stem for p in pdir.glob("*.json") if p.is_file())
+    return {
+        "name": prov["name"],
+        "boundary": prov["boundary"],
+        "status": prov["status"],
+        "manifest_count": manifest_count,
+        "profiles": profiles,
+        "blobstores": sorted((prov.get("blobstores") or {}).keys()),
+        "authorized_workers": list(prov.get("authorized_workers") or []),
+    }
+
+
+def cmd_providers(args: argparse.Namespace) -> int:
+    cfg = _load_runtime_config(args)
+    allow = _allow_byted(args)
+    via = getattr(args, "via", None)
+    if via and not allow:
+        data, receipt = _delegate_byted_subcommand(
+            cfg=cfg,
+            worker=via,
+            subcmd="providers",
+            group=None,
+            names=None,
+            jobs=1,
+            include_boundary=False,
+        )
+        run_id = receipt.get("run_id")
+        if data is None:
+            print(
+                json.dumps(
+                    {
+                        "schema": "automata.error/v1",
+                        "error": "delegation_failed",
+                        "worker": via,
+                        "supervision_run_id": run_id,
+                        "verdict": receipt.get("verdict"),
+                        "detail": receipt.get("error")
+                        or receipt.get("sanitized_summary", "")[:240],
+                    },
+                    indent=2,
+                ),
+                file=sys.stderr,
+            )
+            return 1
+        out_payload = {
+            "schema": "automata.providers/v1",
+            "supervision_run_id": run_id,
+            "delegated_via": via,
+            "providers": data.get("providers", []),
+        }
+        if args.json:
+            print(json.dumps(out_payload, indent=2))
+        else:
+            _print_table(
+                ["NAME", "BOUNDARY", "STATUS", "REPOS", "PROFILES", "BLOBSTORES"],
+                [
+                    [
+                        p["name"],
+                        p["boundary"],
+                        p["status"],
+                        str(p.get("manifest_count", "-")),
+                        ",".join(p.get("profiles") or []) or "-",
+                        ",".join(p.get("blobstores") or []) or "-",
+                    ]
+                    for p in out_payload["providers"]
+                ],
+            )
+            print(f"supervised via {via} (run {run_id})")
+        return 0
+
+    try:
+        items = [_summarize_provider(p) for p in _load_providers(cfg, allow)]
+    except Exception as exc:
+        print(
+            json.dumps(
+                {
+                    "schema": "automata.error/v1",
+                    "error": "invalid_provider",
+                    "message": str(exc),
+                }
+            ),
+            file=sys.stderr,
+        )
+        return 1
+    out_payload = {"schema": "automata.providers/v1", "providers": items}
+    if args.json:
+        print(json.dumps(out_payload, indent=2))
+    else:
+        if not items:
+            print("no providers configured")
+        else:
+            _print_table(
+                ["NAME", "BOUNDARY", "STATUS", "REPOS", "PROFILES", "BLOBSTORES"],
+                [
+                    [
+                        p["name"],
+                        p["boundary"],
+                        p["status"],
+                        str(p.get("manifest_count", "-")),
+                        ",".join(p.get("profiles") or []) or "-",
+                        ",".join(p.get("blobstores") or []) or "-",
+                    ]
+                    for p in items
+                ],
+            )
+    return 0
+
+
+def cmd_hydrate(args: argparse.Namespace) -> int:
+    try:
+        workspace_file = workspace.hydrate(
+            Path(args.checkout_root),
+            Path(args.output),
+            profile=Path(args.profile),
+            example_source=Path(args.examples_dir) if args.examples_dir else None,
+            output_name=args.output_name,
+        )
+        payload: dict[str, Any] = {
+            "schema": "automata.hydrate/v1",
+            "engine": "automata_ops.workspace",
+            "ok": True,
+            "workspace_file": str(workspace_file),
+        }
+        code = 0
+    except Exception as exc:
+        payload = {
+            "schema": "automata.hydrate/v1",
+            "engine": "automata_ops.workspace",
+            "ok": False,
+            "error": str(exc),
+        }
+        code = 1
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    elif code == 0:
+        print(payload["workspace_file"])
+    else:
+        print(f"FAIL hydrate: {payload['error']}", file=sys.stderr)
+    return code
+
+
 def cmd_estate(args: argparse.Namespace) -> int:
+    cfg = _load_runtime_config(args)
+    allow = _allow_byted(args)
     action = args.estate_action
     archive_dir = Path(args.archive_dir)
     try:
@@ -1851,36 +2205,52 @@ def cmd_estate(args: argparse.Namespace) -> int:
                 "dest_root": str(args.dest_root),
                 "ok": True,
             }
-        elif action == "push":
-            key = _resolve_estate_key(archive_dir, args.key)
-            store = LocalFilesystemBlobStore(
-                _blob_store_root(args.store_dir, args.key_prefix)
-            )
-            estate.push(archive_dir, key, store)
-            payload = {
-                "schema": "automata.estate/v1",
-                "action": "push",
-                "archive_dir": str(archive_dir),
-                "key": key,
-                "store_dir": str(args.store_dir),
-                "key_prefix": args.key_prefix or "",
-                "ok": True,
-            }
-        elif action == "pull":
-            if not args.key:
+        elif action in ("push", "pull"):
+            if bool(args.store_dir) == bool(args.blobstore):
+                print(
+                    json.dumps(
+                        {
+                            "schema": "automata.error/v1",
+                            "error": "invalid_store_args",
+                            "message": "specify exactly one of --store-dir or --blobstore",
+                        }
+                    ),
+                    file=sys.stderr,
+                )
+                return 2
+            if action == "pull" and not args.key:
                 raise ValueError("estate pull requires --key <sha256>")
-            key = args.key
-            store = LocalFilesystemBlobStore(
-                _blob_store_root(args.store_dir, args.key_prefix)
+            if args.blobstore:
+                remote, berr = _resolve_blobstore(
+                    cfg, args.blobstore, allow, list(args.blobstore_arg or [])
+                )
+                if berr is not None or remote is None:
+                    return berr if berr is not None else 1
+                store_obj: Any = remote
+                target_desc: dict[str, str] = {"blobstore": args.blobstore}
+            else:
+                store_obj = LocalFilesystemBlobStore(
+                    _blob_store_root(args.store_dir, args.key_prefix)
+                )
+                target_desc = {
+                    "store_dir": str(args.store_dir),
+                    "key_prefix": args.key_prefix or "",
+                }
+            key = (
+                args.key
+                if action == "pull"
+                else _resolve_estate_key(archive_dir, args.key)
             )
-            estate.pull(archive_dir, key, store)
+            if action == "push":
+                estate.push(archive_dir, key, store_obj)
+            else:
+                estate.pull(archive_dir, key, store_obj)
             payload = {
                 "schema": "automata.estate/v1",
-                "action": "pull",
+                "action": action,
                 "archive_dir": str(archive_dir),
                 "key": key,
-                "store_dir": str(args.store_dir),
-                "key_prefix": args.key_prefix or "",
+                **target_desc,
                 "ok": True,
             }
         else:
@@ -2231,6 +2601,20 @@ def _add_common_selection(p: argparse.ArgumentParser, with_via: bool = False) ->
     p.add_argument("--json", action="store_true", help="Emit JSON output")
 
 
+def _normalize_blobstore_args(argv: list[str]) -> list[str]:
+    """Allow `--blobstore-arg --flag` without argparse treating --flag as an option."""
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--blobstore-arg" and i + 1 < len(argv):
+            out.append(f"--blobstore-arg={argv[i + 1]}")
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out
+
+
 def main() -> int:
     raw_argv = sys.argv[1:]
     trailing: list[str] = []
@@ -2238,6 +2622,7 @@ def main() -> int:
         sep = raw_argv.index("--")
         trailing = raw_argv[sep + 1 :]
         raw_argv = raw_argv[:sep]
+    raw_argv = _normalize_blobstore_args(raw_argv)
 
     parser = argparse.ArgumentParser(
         prog="automata",
@@ -2245,6 +2630,9 @@ def main() -> int:
     )
     parser.add_argument("--config", help="Optional path to automata config.json")
     parser.add_argument("--manifest", help="Optional override path to oss.json")
+    parser.add_argument(
+        "--provider", help="Optional extra automata.provider/v1 manifest path"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_list = sub.add_parser("list", help="List manifest repos")
@@ -2332,13 +2720,45 @@ def main() -> int:
         p_est_rf.add_argument("--json", action="store_true")
         p_est_rf.set_defaults(func=cmd_estate)
 
+    p_hyd = sub.add_parser(
+        "hydrate", help="Hydrate a workspace directory from an explicit profile JSON"
+    )
+    p_hyd.add_argument("--profile", required=True, help="Path to profile JSON")
+    p_hyd.add_argument("--checkout-root", required=True, help="Checkout root directory")
+    p_hyd.add_argument("--output", required=True, help="Fresh output directory")
+    p_hyd.add_argument("--examples-dir", default=None, help="Optional examples source")
+    p_hyd.add_argument(
+        "--output-name", default=None, help="Optional workspace filename"
+    )
+    p_hyd.add_argument("--json", action="store_true")
+    p_hyd.set_defaults(func=cmd_hydrate)
+
+    p_prov = sub.add_parser(
+        "providers", help="Inspect configured Automata providers (boundary-safe)"
+    )
+    p_prov.add_argument("--provider", default=argparse.SUPPRESS)
+    p_prov.add_argument("--allow-byted", action="store_true")
+    p_prov.add_argument("--via", choices=AUTHORIZED_WORKERS)
+    p_prov.add_argument("--json", action="store_true")
+    p_prov.set_defaults(func=cmd_providers)
+
     for est_act in ("push", "pull"):
         p_est_pp = est_sub.add_parser(
-            est_act, help=f"{est_act.title()} snapshot via LocalFilesystemBlobStore"
+            est_act,
+            help=f"{est_act.title()} snapshot via LocalFilesystemBlobStore or provider blobstore",
         )
         p_est_pp.add_argument("archive_dir")
-        p_est_pp.add_argument("--store-dir", required=True)
+        p_est_pp.add_argument("--store-dir", default=None)
         p_est_pp.add_argument("--key-prefix", default="")
+        p_est_pp.add_argument("--blobstore", default=None)
+        p_est_pp.add_argument(
+            "--blobstore-arg",
+            action="append",
+            default=[],
+            help="Repeatable trailing argument forwarded to the blobstore CLI",
+        )
+        p_est_pp.add_argument("--provider", default=argparse.SUPPRESS)
+        p_est_pp.add_argument("--allow-byted", action="store_true")
         p_est_pp.add_argument("--key", help="64-hex snapshot manifest digest")
         p_est_pp.add_argument("--json", action="store_true")
         p_est_pp.set_defaults(func=cmd_estate)

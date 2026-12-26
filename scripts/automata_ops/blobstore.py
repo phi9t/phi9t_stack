@@ -4,6 +4,7 @@ import ctypes
 import errno
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path, PureWindowsPath
@@ -35,6 +36,48 @@ class LocalFilesystemBlobStore:
 
     def get(self, key: str, local_path: Path) -> None:
         _atomic_copy(self._path(key), local_path)
+
+
+class SubprocessBlobStore:
+    """Delegate single-file put/get operations to an automata.blobstore/v1 CLI."""
+
+    def __init__(
+        self,
+        command: list[str] | tuple[str, ...],
+        *,
+        extra_args: list[str] | tuple[str, ...] = (),
+        cwd: Path | None = None,
+        timeout: int = 300,
+    ) -> None:
+        if not command or not all(isinstance(part, str) and part for part in command):
+            raise ValueError("blobstore command must be a non-empty list of strings")
+        self._command = tuple(command)
+        self._extra_args = tuple(extra_args)
+        self._cwd = cwd
+        self._timeout = timeout
+
+    def put(self, key: str, local_path: Path) -> None:
+        _key_parts(key)
+        if not local_path.is_file():
+            raise FileNotFoundError(local_path)
+        subprocess.run(
+            [*self._command, "put", key, str(local_path), *self._extra_args],
+            cwd=str(self._cwd) if self._cwd is not None else None,
+            check=True,
+            timeout=self._timeout,
+        )
+
+    def get(self, key: str, local_path: Path) -> None:
+        _key_parts(key)
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [*self._command, "get", key, str(local_path), *self._extra_args],
+            cwd=str(self._cwd) if self._cwd is not None else None,
+            check=True,
+            timeout=self._timeout,
+        )
+        if not local_path.is_file():
+            raise FileNotFoundError(local_path)
 
 
 def _key_parts(key: str) -> list[str]:

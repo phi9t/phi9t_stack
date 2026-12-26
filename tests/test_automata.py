@@ -609,6 +609,209 @@ class AutomataCliTests(unittest.TestCase):
         self.assertEqual(ml_apply.returncode, 0, ml_apply.stderr)
         self.assertTrue((git_wt / "b.txt").is_file())
 
+    def test_provider_protocol_hydrate_and_blobstore(self) -> None:
+        self.assertEqual(self._cli("sync", "--boundary", "oss").returncode, 0)
+        # 1. Restricted provider pointing to a nonexistent file is NEVER opened without --allow-byted
+        cfg_data = json.loads(self.config_path.read_text(encoding="utf-8"))
+        cfg_data.pop("byted_manifest", None)
+        cfg_data["providers"] = [
+            {
+                "name": "fake-byted",
+                "boundary": "byted",
+                "provider_manifest": str(
+                    self.tmp / "nonexistent" / "automata.provider.json"
+                ),
+            }
+        ]
+        self.config_path.write_text(json.dumps(cfg_data), encoding="utf-8")
+        p_del = self._cli("providers", "--json")
+        self.assertEqual(p_del.returncode, 0, p_del.stderr)
+        pdata = json.loads(p_del.stdout)
+        self.assertEqual(len(pdata["providers"]), 1)
+        self.assertEqual(pdata["providers"][0]["status"], "delegated")
+        # Blobstore usage without --allow-byted fails closed with exit 2
+        denied_bs = self._cli(
+            "estate",
+            "push",
+            str(self.tmp / "unused"),
+            "--blobstore",
+            "mock-store",
+            "--json",
+        )
+        self.assertEqual(denied_bs.returncode, 2)
+        self.assertIn("boundary_denied", denied_bs.stderr)
+
+        # 2. Valid synthetic provider manifest loaded with --allow-byted
+        prov_root = self.tmp / "prov"
+        (prov_root / "cohorts" / "profiles").mkdir(parents=True)
+        (prov_root / "scripts").mkdir(parents=True)
+        backing = self.tmp / "mock-backing"
+        (prov_root / "cohorts" / "private.json").write_text(
+            json.dumps(
+                {
+                    "schema": "automata.manifest/v1",
+                    "repos": [
+                        {
+                            "name": "priv_repo",
+                            "boundary": "byted",
+                            "group": "substrate",
+                            "default_bookmark": "main",
+                            "transport": "ssh",
+                            "url": "git@code.byted.org:example/priv_repo.git",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (prov_root / "cohorts" / "profiles" / "fleet.json").write_text(
+            json.dumps({"name": "fleet", "title": "Fleet", "repos": ["priv_repo"]}),
+            encoding="utf-8",
+        )
+        adapter = prov_root / "scripts" / "mock-store"
+        adapter.write_text(
+            "#!/usr/bin/env python3\n"
+            "import shutil, sys\n"
+            "from pathlib import Path\n"
+            f"backing = Path({str(backing)!r})\n"
+            "op, key, local = sys.argv[1], sys.argv[2], Path(sys.argv[3])\n"
+            "extra = sys.argv[4:]\n"
+            "assert extra == ['--tag', 'v1'], extra\n"
+            "target = backing / key\n"
+            "if op == 'put':\n"
+            "    target.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    shutil.copy2(local, target)\n"
+            "elif op == 'get':\n"
+            "    shutil.copy2(target, local)\n"
+            "else:\n"
+            "    sys.exit(2)\n",
+            encoding="utf-8",
+        )
+        adapter.chmod(0o755)
+        prov_manifest = prov_root / "automata.provider.json"
+        prov_manifest.write_text(
+            json.dumps(
+                {
+                    "schema": "automata.provider/v1",
+                    "name": "fake-byted",
+                    "boundary": "byted",
+                    "manifest": "cohorts/private.json",
+                    "profiles_dir": "cohorts/profiles",
+                    "authorized_workers": ["paimodex"],
+                    "blobstores": {
+                        "mock-store": {"command": ["python3", "./scripts/mock-store"]}
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        cfg_data["providers"] = [
+            {
+                "name": "fake-byted",
+                "boundary": "byted",
+                "provider_manifest": str(prov_manifest),
+            }
+        ]
+        self.config_path.write_text(json.dumps(cfg_data), encoding="utf-8")
+
+        p_ok = self._cli("providers", "--allow-byted", "--json")
+        self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+        self.assertNotIn("code.byted.org", p_ok.stdout)
+        info = json.loads(p_ok.stdout)["providers"][0]
+        self.assertEqual(info["status"], "loaded")
+        self.assertEqual(info["manifest_count"], 1)
+        self.assertEqual(info["profiles"], ["fleet"])
+        self.assertEqual(info["blobstores"], ["mock-store"])
+
+        # Provider manifest & profile resolution work through automata
+        hp = self._cli("hydrate-profile", "fleet", "--allow-byted")
+        self.assertEqual(hp.returncode, 0, hp.stderr)
+        self.assertEqual(json.loads(hp.stdout)["repositories"][0]["label"], "priv_repo")
+
+        # Direct `automata hydrate --profile ... --output-name custom`
+        custom_profile = self.tmp / "custom-profile.json"
+        custom_profile.write_text(
+            json.dumps(
+                {
+                    "name": "custom",
+                    "title": "Custom",
+                    "repositories": [
+                        {"path": "demo_oss", "label": "demo_oss", "branch": "main"}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        hyd_out = self.tmp / "custom-ws"
+        hyd = self._cli(
+            "hydrate",
+            "--profile",
+            str(custom_profile),
+            "--checkout-root",
+            str(self.repos_root),
+            "--output",
+            str(hyd_out),
+            "--output-name",
+            "renamed",
+            "--json",
+        )
+        self.assertEqual(hyd.returncode, 0, hyd.stderr)
+        self.assertTrue((hyd_out / "renamed.code-workspace").is_file())
+
+        # estate push/pull via provider blobstore (with --provider & --allow-byted after subcommand)
+        src_dir = self.tmp / "est-src"
+        (src_dir / "state").mkdir(parents=True)
+        (src_dir / "state" / "note.txt").write_text("hello", encoding="utf-8")
+        arc_dir = self.tmp / "est-arc"
+        snap = self._cli(
+            "estate", "snapshot", str(arc_dir), str(src_dir), "state/note.txt", "--json"
+        )
+        self.assertEqual(snap.returncode, 0, snap.stderr)
+        key = json.loads(snap.stdout)["key"]
+        push = self._cli(
+            "estate",
+            "push",
+            str(arc_dir),
+            "--key",
+            key,
+            "--blobstore",
+            "mock-store",
+            "--blobstore-arg",
+            "--tag",
+            "--blobstore-arg",
+            "v1",
+            "--provider",
+            str(prov_manifest),
+            "--allow-byted",
+            "--json",
+        )
+        self.assertEqual(push.returncode, 0, push.stderr)
+        pulled_arc = self.tmp / "est-pulled"
+        pull = self._cli(
+            "estate",
+            "pull",
+            str(pulled_arc),
+            "--key",
+            key,
+            "--blobstore",
+            "mock-store",
+            "--blobstore-arg",
+            "--tag",
+            "--blobstore-arg",
+            "v1",
+            "--provider",
+            str(prov_manifest),
+            "--allow-byted",
+            "--json",
+        )
+        self.assertEqual(pull.returncode, 0, pull.stderr)
+        restored = self.tmp / "est-restored"
+        res = self._cli("estate", "resume", str(pulled_arc), str(restored), "--json")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(
+            (restored / "state" / "note.txt").read_text(encoding="utf-8"), "hello"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

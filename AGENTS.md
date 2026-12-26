@@ -41,11 +41,12 @@ skillset definition; method entrypoints link to it instead of copying its rules.
   evidence notes, separate from the stable recipes.
 - `legacy.json` records exact pre-rebuild identities. Retire only matching files;
   modified legacy content belongs to the user and must remain intact.
-- `cohort/oss.json`, `cohort/profiles/*.json`, `scripts/automata.py`,
-  `scripts/automata_ops/`, `formal/`, and `scripts/run-tlc.sh` own the OSS
-  cohort manifest, semantic workspace profiles, native workspace hydration,
-  estate snapshot/resume/fork/blobstore, mainline reconciliation, formal
-  hydration model, and supervised delegation CLI for authorized ByteDance
+- `cohort/oss.json`, `cohort/profiles/*.json`, `docs/automata-protocol.md`,
+  `scripts/automata.py`, `scripts/automata_ops/`, `formal/`, and
+  `scripts/run-tlc.sh` own the OSS cohort manifest, semantic workspace
+  profiles, provider/blobstore protocol specification, native workspace
+  hydration, estate snapshot/resume/fork/blobstore, mainline reconciliation,
+  formal hydration model, and supervised delegation CLI for authorized ByteDance
   workers (`paimodex`, `inkodex`, `dsrv`, `qwendo`, `mustang`). Private
   `code.byted.org` overlays never enter this repository.
 

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.automata_ops import LocalFilesystemBlobStore, estate
+from scripts.automata_ops import LocalFilesystemBlobStore, SubprocessBlobStore, estate
 
 
 class EstateTest(unittest.TestCase):
@@ -155,6 +155,51 @@ class EstateTest(unittest.TestCase):
             remote.put("a/b", self.root / "missing")
         remote.get("a/b", self.dest)
         self.assertEqual(self.dest.read_bytes(), file.read_bytes())
+
+    def test_subprocess_blob_store_contract_and_errors(self):
+        backing = self.root / "sub-remote"
+        calls_log = self.root / "calls.log"
+        adapter = self.root / "mock-store.py"
+        adapter.write_text(
+            "#!/usr/bin/env python3\n"
+            "import shutil, sys\n"
+            "from pathlib import Path\n"
+            f"backing = Path({str(backing)!r})\n"
+            f"log = Path({str(calls_log)!r})\n"
+            "op, key, local = sys.argv[1], sys.argv[2], Path(sys.argv[3])\n"
+            "extra = sys.argv[4:]\n"
+            "with log.open('a', encoding='utf-8') as fh:\n"
+            "    fh.write(' '.join([op, key, *extra]) + '\\n')\n"
+            "target = backing / key\n"
+            "if op == 'put':\n"
+            "    target.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    shutil.copy2(local, target)\n"
+            "elif op == 'get':\n"
+            "    if not target.is_file():\n"
+            "        sys.exit(3)\n"
+            "    shutil.copy2(target, local)\n"
+            "else:\n"
+            "    sys.exit(2)\n",
+            encoding="utf-8",
+        )
+        adapter.chmod(0o755)
+        remote = SubprocessBlobStore(
+            ["python3", str(adapter)], extra_args=("--tag", "v1"), cwd=self.root
+        )
+        key = estate.snapshot(self.src, self.store, self.files)
+        estate.push(self.store, key, remote)
+        lines = calls_log.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(lines[-1].startswith(f"put {key}/manifest --tag v1"))
+        pulled = self.root / "sub-pulled"
+        estate.pull(pulled, key, remote)
+        estate.resume(pulled, key, self.dest)
+        self.assertEqual((self.dest / "state/cursor").read_text(), "state/cursor")
+        with self.assertRaises(ValueError):
+            remote.put("../escape", self.src / self.files[0])
+        with self.assertRaises(subprocess.CalledProcessError):
+            remote.get("missing/obj", self.root / "nope")
+        with self.assertRaises(ValueError):
+            SubprocessBlobStore([])
 
 
 JJ = shutil.which("jj") or str(Path.home() / ".local" / "bin" / "jj")
