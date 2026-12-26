@@ -1001,7 +1001,16 @@ def _delegate_byted_subcommand(
     timeout: int = 600,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     cli_path = str(Path(__file__).resolve())
-    cmd_parts = [cli_path, subcmd, "--boundary", "byted", "--allow-byted", "--json"]
+    cmd_parts = [
+        cli_path,
+        "--config",
+        str(cfg["config_path"]),
+        subcmd,
+        "--boundary",
+        "byted",
+        "--allow-byted",
+        "--json",
+    ]
     if subcmd in ("status", "audit", "sync", "update", "exec"):
         cmd_parts.extend(["-j", str(jobs)])
     if group:
@@ -1155,7 +1164,10 @@ def _handle_delegated_collection(
         extra_args=extra_args,
     )
     run_id = receipt.get("run_id")
-    if byted_data is None:
+    if byted_data is None or (
+        subcmd in ("status", "audit", "sync", "update", "exec")
+        and byted_data.get("count", 0) == 0
+    ):
         print(
             json.dumps(
                 {
@@ -1164,8 +1176,12 @@ def _handle_delegated_collection(
                     "worker": via,
                     "supervision_run_id": run_id,
                     "verdict": receipt.get("verdict"),
-                    "detail": receipt.get("error")
-                    or receipt.get("sanitized_summary", "")[:240],
+                    "detail": (
+                        "delegated worker returned 0 byted repos"
+                        if byted_data is not None
+                        else receipt.get("error")
+                        or receipt.get("sanitized_summary", "")[:240]
+                    ),
                 },
                 indent=2,
             ),
