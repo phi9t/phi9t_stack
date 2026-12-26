@@ -13,7 +13,7 @@ from typing import Any
 
 from .blobstore import _key_parts, _publish_directory
 
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def read_profile(profile: dict[str, Any] | Path) -> dict[str, Any]:
@@ -25,7 +25,7 @@ def read_profile(profile: dict[str, Any] | Path) -> dict[str, Any]:
     if not isinstance(spec, dict) or set(spec) - {"name", "title", "repositories"}:
         raise ValueError("invalid workspace profile")
     name = spec.get("name")
-    if not isinstance(name, str) or not _NAME.fullmatch(name):
+    if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
         raise ValueError("invalid workspace name")
     repos = spec.get("repositories")
     if (
@@ -46,7 +46,7 @@ def read_profile(profile: dict[str, Any] | Path) -> dict[str, Any]:
         path = Path(directory)
         basename = path.name if path.is_absolute() else directory
         if (
-            not _NAME.fullmatch(basename)
+            not NAME_PATTERN.fullmatch(basename)
             or ".." in path.parts
             or "\\" in directory
             or "\0" in directory
@@ -141,7 +141,7 @@ def hydrate(
         if output_name is None
         else output_name.removesuffix(".code-workspace")
     )
-    if not _NAME.fullmatch(name):
+    if not NAME_PATTERN.fullmatch(name):
         raise ValueError("invalid output name")
     base = checkout_root.resolve(strict=True)
     checkouts = []

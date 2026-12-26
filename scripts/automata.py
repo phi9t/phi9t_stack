@@ -117,7 +117,7 @@ def _load_runtime_config(args: argparse.Namespace) -> dict[str, Any]:
     if cli_provider:
         providers.append(
             {
-                "name": Path(cli_provider).resolve().parent.name,
+                "name": Path(cli_provider).absolute().parent.name,
                 "boundary": "byted",
                 "provider_manifest": str(cli_provider),
             }
@@ -313,7 +313,9 @@ def _load_manifest(
         repos_root = cfg["repos_root"]
     if str(cfg["oss_manifest"]) != str(DEFAULT_OSS_MANIFEST) and data.get("repos_root"):
         repos_root = Path(data["repos_root"])
-    repos: list[dict[str, Any]] = list(data.get("repos", []))
+    repos: list[dict[str, Any]] = [
+        r for r in data.get("repos", []) if allow_byted or r.get("boundary") == "oss"
+    ]
     if allow_byted:
         by_name = {r["name"]: r for r in repos}
         loaded_from_provider = False
@@ -337,25 +339,6 @@ def _load_manifest(
                     by_name[entry["name"]] = entry
         repos = list(by_name.values())
     return repos_root, repos
-
-
-def _load_known_boundaries(cfg: dict[str, Any]) -> dict[str, str]:
-    """Return {name: boundary} without exposing URLs."""
-    data = _read_manifest_file(cfg["oss_manifest"])
-    known = {r["name"]: r.get("boundary", "oss") for r in data.get("repos", [])}
-    byted_path_obj: Path | None = None
-    if data.get("byted_manifest"):
-        byted_path_obj = Path(data["byted_manifest"])
-    elif cfg.get("byted_manifest"):
-        byted_path_obj = cfg["byted_manifest"]
-    if byted_path_obj and byted_path_obj.is_file():
-        try:
-            byted_data = _read_manifest_file(byted_path_obj)
-            for r in byted_data.get("repos", []):
-                known[r["name"]] = r.get("boundary", "byted")
-        except (OSError, ValueError):
-            pass
-    return known
 
 
 def _deny_byted(msg: str) -> int:
@@ -392,18 +375,6 @@ def _select_repos(
     if err is not None:
         return None, [], err
 
-    if names and not allow_byted:
-        known = _load_known_boundaries(cfg)
-        for n in names:
-            if known.get(n) == "byted":
-                return (
-                    None,
-                    [],
-                    _deny_byted(
-                        f"repo '{n}' is boundary='byted'; requires --allow-byted or --via <authorized-worker>."
-                    ),
-                )
-
     repos_root, all_repos = _load_manifest(cfg, allow_byted)
     selected = (
         all_repos
@@ -417,6 +388,17 @@ def _select_repos(
         found = {r["name"] for r in selected}
         missing = [n for n in names if n not in found]
         if missing:
+            if not allow_byted and set(missing).difference(
+                r["name"] for r in all_repos
+            ):
+                return (
+                    None,
+                    [],
+                    _deny_byted(
+                        "Repository outside the OSS manifest. Check 'automata list' "
+                        "or use an authorized worker for private repositories."
+                    ),
+                )
             print(
                 json.dumps(
                     {
@@ -1737,6 +1719,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def _resolve_profile(
     profile_name: str, cfg: dict[str, Any], root: Path, allow_byted: bool
 ) -> tuple[dict[str, Any] | None, int | None]:
+    if not workspace.NAME_PATTERN.fullmatch(profile_name):
+        return None, _deny_byted("Supply a profile name from the profiles directory.")
     json_path = cfg["profiles_dir"] / f"{profile_name}.json"
     if not json_path.is_file():
         for prov in _load_providers(cfg, allow_byted):
@@ -1760,33 +1744,26 @@ def _resolve_profile(
         return None, 1
 
     data = json.loads(json_path.read_text(encoding="utf-8"))
-    if "repositories" in data:
-        known = _load_known_boundaries(cfg)
-        repos_out = []
-        for repo in data["repositories"]:
-            name = Path(repo["path"]).name
-            if known.get(name) == "byted" and not allow_byted:
-                continue
-            repos_out.append({**repo, "path": str(root / name)})
-        data["repositories"] = repos_out
-        return data, None
-
     _, all_repos = _load_manifest(cfg, allow_byted)
     by_name = {r["name"]: r for r in all_repos}
-    repositories = []
-    for name in data.get("repos", []):
-        entry = by_name.get(name)
-        if entry is None:
-            continue
-        if entry.get("boundary") == "byted" and not allow_byted:
-            continue
-        repositories.append(
+    if "repositories" in data:
+        repositories = [
+            {**repo, "path": str(root / name)}
+            for repo in data["repositories"]
+            if (name := Path(repo["path"]).name) in by_name
+        ]
+    else:
+        repositories = [
             {
                 "path": str(root / name),
                 "label": name,
-                "branch": entry.get("default_bookmark", "main"),
+                "branch": by_name[name].get("default_bookmark", "main"),
             }
-        )
+            for name in data.get("repos", [])
+            if name in by_name
+        ]
+    if not repositories:
+        return None, _deny_byted("Profile has no repositories in the visible manifest.")
     return {
         "name": data.get("name", profile_name),
         "title": data.get("title", profile_name),
@@ -2319,13 +2296,13 @@ def cmd_mainline(args: argparse.Namespace) -> int:
 def cmd_path(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
     allow_byted = _allow_byted(args)
-    known = _load_known_boundaries(cfg)
-    if known.get(args.repo) == "byted" and not allow_byted:
-        return _deny_byted(
-            f"repo '{args.repo}' is boundary='byted'; requires --allow-byted or --via <authorized-worker>."
-        )
-    repos_root, _ = _load_manifest(cfg, allow_byted)
-    target = repos_root / args.repo
+    repos_root, _, err = _select_repos(
+        cfg, "all" if allow_byted else "oss", allow_byted, names=[args.repo]
+    )
+    if err is not None:
+        return err
+    assert repos_root is not None
+    target = repos_root.absolute() / args.repo
     if not target.is_dir():
         print(f"repo not cloned: {target}", file=sys.stderr)
         return 1

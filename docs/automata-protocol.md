@@ -37,8 +37,12 @@ rather than duplicating engines or modifying `sys.path`.
 
 ## `automata.manifest/v1`
 
-Repository cohort inventory consumed by `list`, `status`, `audit`, `sync`,
-`update`, `exec`, and profile resolution:
+The cohort inventory supplies repository names for `list`, `path`, `status`,
+`audit`, `sync`, `update`, `exec`, and named profiles. In OSS mode, Automata
+uses only entries marked `"boundary": "oss"`. It never consults a private
+overlay to classify an unknown name. An explicit request for a name outside
+the OSS inventory returns `boundary_denied` (exit 2), even if a directory
+with that name exists.
 
 ```json
 {
@@ -64,6 +68,16 @@ Workspace profile consumed by `hydrate-profile`, `assemble`, and `hydrate`:
 - **Short form:** `{"name": "pilot", "title": "Pilot", "repos": ["repo-a"]}`
 - **Explicit form:**
   `{"name": "pilot", "title": "Pilot", "repositories": [{"path": "repo-a", "label": "repo-a", "branch": "main"}]}`
+
+`hydrate-profile` and `assemble` take a profile name. Both forms keep only
+repositories in the visible inventory, in profile order. For an explicit
+entry Automata matches the last component of `path`, preserves the label
+and branch, and builds the path under the selected checkout root.
+If no repositories remain, both commands exit 2 before writing output.
+Use `automata hydrate-profile pilot-all` to preview the selection.
+
+`hydrate --profile FILE` takes a standalone explicit profile and checks the
+listed checkouts against `--checkout-root` directly.
 
 ## `automata.provider/v1`
 

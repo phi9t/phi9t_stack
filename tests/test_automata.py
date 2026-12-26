@@ -176,6 +176,73 @@ class AutomataCliTests(unittest.TestCase):
             )
             self.assertIn("boundary_denied", r.stderr)
 
+    def test_oss_selection_ignores_legacy_overlay_and_unlisted_directories(
+        self,
+    ) -> None:
+        checkout = self.repos_root / "demo_oss"
+        checkout.mkdir()
+        (self.repos_root / "unlisted").mkdir()
+        self.byted_manifest.write_text(
+            json.dumps({"repos": [{"name": "demo_oss", "boundary": "byted"}]}),
+            encoding="utf-8",
+        )
+        listed = self._cli("list", "demo_oss", "--json")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(json.loads(listed.stdout)["count"], 1)
+        result = self._cli("path", "demo_oss")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(checkout))
+        for name in ("unlisted", "../repos", str(checkout)):
+            with self.subTest(name=name):
+                result = self._cli("path", name)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(json.loads(result.stderr)["error"], "boundary_denied")
+                self.assertFalse(result.stdout)
+
+    def test_named_profiles_use_visible_repos_before_assembly(self) -> None:
+        profiles = self.tmp / "profiles"
+        profiles.mkdir()
+        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        cfg["profiles_dir"] = str(profiles)
+        cfg.pop("byted_manifest")
+        cfg["providers"] = [
+            {"name": "hidden", "boundary": "byted", "provider_manifest": "missing"}
+        ]
+        self.config_path.write_text(json.dumps(cfg), encoding="utf-8")
+        self.manifest.write_text(
+            json.dumps({"repos": [{"name": "demo_oss", "boundary": "oss"}]}),
+            encoding="utf-8",
+        )
+        visible = {"path": "/old/demo_oss", "label": "Public", "branch": "topic"}
+        hidden = {"path": "unlisted", "label": "demo_oss"}
+        profile = profiles / "mixed.json"
+        profile.write_text(
+            json.dumps({"name": "mixed", "repositories": [hidden, visible]}),
+            encoding="utf-8",
+        )
+        traversal = self._cli("hydrate-profile", "../profiles/mixed")
+        self.assertEqual(traversal.returncode, 2, traversal.stderr)
+        result = self._cli("hydrate-profile", "mixed")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout)["repositories"],
+            [{**visible, "path": str(self.repos_root / "demo_oss")}],
+        )
+        dest = self.tmp / "assembled"
+        previous = dest / "workspace" / "previous"
+        previous.parent.mkdir(parents=True)
+        previous.write_text("keep", encoding="utf-8")
+        for rows in ({"repositories": [hidden]}, {"repos": ["unlisted"]}):
+            with self.subTest(rows=rows):
+                profile.write_text(
+                    json.dumps({"name": "mixed", **rows}), encoding="utf-8"
+                )
+                result = self._cli("assemble", "mixed", "--dest", str(dest))
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(json.loads(result.stderr)["error"], "boundary_denied")
+                self.assertEqual(previous.read_text(encoding="utf-8"), "keep")
+                self.assertFalse((dest / "profile.json").exists())
+
     def test_byted_rejects_https_url(self) -> None:
         r = self._cli("sync", "--boundary", "byted", "--allow-byted", "--json")
         self.assertEqual(r.returncode, 1)
