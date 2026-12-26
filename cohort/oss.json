@@ -8,8 +8,7 @@
       "group": "spec",
       "default_bookmark": "main",
       "transport": "ssh",
-      "url": "git@github.com:phi9t/vignette.git",
-      "pilot": true
+      "url": "git@github.com:phi9t/vignette.git"
     },
     {
       "name": "phi9t_stack",
@@ -17,8 +16,7 @@
       "group": "spec",
       "default_bookmark": "main",
       "transport": "ssh",
-      "url": "git@github.com:phi9t/phi9t_stack.git",
-      "pilot": true
+      "url": "git@github.com:phi9t/phi9t_stack.git"
     },
     {
       "name": "emacs-devx",
@@ -69,13 +67,36 @@
       "url": "git@github.com:phi9t/island-training.git"
     },
     {
+      "name": "ludis",
+      "boundary": "oss",
+      "group": "training",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/ludis.git"
+    },
+    {
+      "name": "makumo",
+      "boundary": "oss",
+      "group": "training",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/makumo.git"
+    },
+    {
+      "name": "joint-dispatch",
+      "boundary": "oss",
+      "group": "substrate",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/joint-dispatch.git"
+    },
+    {
       "name": "agon",
       "boundary": "oss",
       "group": "serving",
       "default_bookmark": "main",
       "transport": "ssh",
-      "url": "git@github.com:phi9t/agon.git",
-      "pilot": true
+      "url": "git@github.com:phi9t/agon.git"
     },
     {
       "name": "mustang",
@@ -156,6 +177,14 @@
       "default_bookmark": "main",
       "transport": "ssh",
       "url": "git@github.com:phi9t/mathforge-mini.git"
+    },
+    {
+      "name": "pattern-engine",
+      "boundary": "oss",
+      "group": "research",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/pattern-engine.git"
     },
     {
       "name": "torchtitan",

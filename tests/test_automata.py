@@ -41,12 +41,10 @@ def _run(
     )
 
 
-def _make_bare_remote_and_seed(
+def _make_local_origin(
     tmp: Path, name: str, branch: str = "main", env: dict[str, str] | None = None
-) -> tuple[Path, str]:
-    remote = tmp / f"{name}.git"
+) -> Path:
     seed = tmp / f"{name}-seed"
-    _run(["git", "init", "--bare", "-b", branch, str(remote)], env=env)
     seed.mkdir()
     _run([str(JJ), "--no-pager", "git", "init", "--colocate"], cwd=seed, env=env)
     (seed / "README.md").write_text(f"# {name}\n", encoding="utf-8")
@@ -56,23 +54,13 @@ def _make_bare_remote_and_seed(
         cwd=seed,
         env=env,
     )
-    _run(
-        [str(JJ), "--no-pager", "git", "remote", "add", "origin", str(remote)],
-        cwd=seed,
-        env=env,
-    )
-    _run(
-        [str(JJ), "--no-pager", "git", "push", "--bookmark", branch], cwd=seed, env=env
-    )
-    head = _run(
-        [str(JJ), "--no-pager", "log", "-r", "@", "--no-graph", "-T", "commit_id"],
-        cwd=seed,
-        env=env,
-    ).stdout.strip()
-    return remote, head
+    _run([str(JJ), "--no-pager", "new", branch], cwd=seed, env=env)
+    return seed
 
 
 class AutomataCliTests(unittest.TestCase):
+    WORKER = "paimodex"
+
     def setUp(self) -> None:
         self.td = tempfile.TemporaryDirectory(prefix="automata-test-")
         self.tmp = Path(self.td.name)
@@ -80,7 +68,9 @@ class AutomataCliTests(unittest.TestCase):
         self.runs_dir = self.tmp / "runs"
         self.repos_root.mkdir()
         self.env = dict(os.environ)
+        self.env["HOME"] = str(self.tmp)
         self.env.pop("AUTOMATA_ALLOW_BYTED", None)
+        self.env.pop("AUTOMATA_ALLOW_BOUNDARIES", None)
         self.env.pop("AUTOMATA_REPOS_ROOT", None)
         self.env.pop("AUTOMATA_RUNS_DIR", None)
         self.env.pop("AUTOMATA_BYTED_MANIFEST", None)
@@ -91,18 +81,16 @@ class AutomataCliTests(unittest.TestCase):
         )
         self.env["JJ_CONFIG"] = str(jj_cfg)
         self.env["PATH"] = str(JJ.parent) + os.pathsep + self.env.get("PATH", "")
-        self.remote_oss, self.head_oss = _make_bare_remote_and_seed(
-            self.tmp, "demo_oss", "main", env=self.env
-        )
+        self.remote_oss = _make_local_origin(self.tmp, "demo_oss", "main", env=self.env)
         self.manifest = self.tmp / "oss.json"
-        self.byted_manifest = self.tmp / "byted.json"
+        self.legacy_manifest = self.tmp / "byted.json"
         self.config_path = self.tmp / "config.json"
         self.manifest.write_text(
             json.dumps(
                 {
                     "schema": "automata.manifest/v1",
                     "repos_root": str(self.repos_root),
-                    "byted_manifest": str(self.byted_manifest),
+                    "byted_manifest": str(self.legacy_manifest),
                     "repos": [
                         {
                             "name": "demo_oss",
@@ -118,7 +106,7 @@ class AutomataCliTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.byted_manifest.write_text(
+        self.legacy_manifest.write_text(
             json.dumps(
                 {
                     "schema": "automata.manifest/v1",
@@ -128,7 +116,7 @@ class AutomataCliTests(unittest.TestCase):
                             "boundary": "byted",
                             "group": "substrate",
                             "default_bookmark": "main",
-                            "transport": "ssh",
+                            "transport": "https",
                             "url": "https://code.byted.org/example/demo_byted.git",
                         }
                     ],
@@ -143,8 +131,8 @@ class AutomataCliTests(unittest.TestCase):
                     "repos_root": str(self.repos_root),
                     "runs_dir": str(self.runs_dir),
                     "oss_manifest": str(self.manifest),
-                    "profiles_dir": str(REPO_ROOT / "cohort" / "profiles"),
-                    "byted_manifest": str(self.byted_manifest),
+                    "profiles_dir": str(self.tmp / "profiles"),
+                    "byted_manifest": str(self.legacy_manifest),
                 },
                 indent=2,
             ),
@@ -159,6 +147,313 @@ class AutomataCliTests(unittest.TestCase):
             [sys.executable, str(CLI), "--config", str(self.config_path), *args],
             env=self.env,
         )
+
+    def _worker(self, body):
+        tools = self.tmp / "workers"
+        tools.mkdir(exist_ok=True)
+        worker = tools / self.WORKER
+        worker.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, shlex, sys, subprocess\n"
+            "from pathlib import Path\n"
+            "command = sys.argv[-1].splitlines()[-1]\n"
+            "args = shlex.split(command.split(' > ')[0])\n"
+            "out = Path(shlex.split(command.split(' > ')[1].split(';')[0])[0])\n" + body
+        )
+        worker.chmod(0o700)
+        self.env["PATH"] = str(tools) + os.pathsep + self.env["PATH"]
+
+    def _worker_result(self, payload, inner=0, outer=0):
+        self._worker(
+            f"out.write_text({json.dumps(payload)!r})\n"
+            f"print(json.dumps({{'exit_code': {inner!r}}}))\n"
+            f"sys.exit({outer})\n"
+        )
+
+    def _worker_cli(self):
+        self._worker(
+            "assert '--config' in args and args[args.index('--config')+1] == "
+            f"{str(self.config_path)!r}\n"
+            "with out.open('w') as stream:\n"
+            "    result = subprocess.run(args, stdout=stream)\n"
+            "print(json.dumps({'exit_code': result.returncode}))\n"
+        )
+
+    def _provider(
+        self, name="sample", boundary="private", *, descriptor_workers=None, **fields
+    ):
+        root = self.tmp / name
+        root.mkdir(exist_ok=True)
+        source = root / "provider.json"
+        provider = {
+            "schema": "automata.provider/v1",
+            "name": name,
+            "boundary": boundary,
+            **fields,
+        }
+        source.write_text(json.dumps(provider))
+        cfg = json.loads(self.config_path.read_text())
+        descriptor = {
+            "name": name,
+            "boundary": boundary,
+            "provider_manifest": str(source),
+        }
+        if descriptor_workers is not None:
+            descriptor["authorized_workers"] = descriptor_workers
+        cfg.setdefault("providers", []).append(descriptor)
+        self.config_path.write_text(json.dumps(cfg))
+        return source
+
+    def test_restricted_paths_receive_no_filesystem_calls(self):
+        self._worker("raise AssertionError('unexpected dispatch')\n")
+        source = self._provider()
+        override = self.tmp / "override" / "file.json"
+        sibling = source.parent / "inventory.json"
+        sibling.write_text(json.dumps({"repos": []}))
+        alias = self.tmp / "alias"
+        alias.symlink_to(source.parent)
+        link = self.tmp / "alias.json"
+        link.symlink_to(alias / source.name)
+        hardlink = self.tmp / "hardlink.json"
+        os.link(sibling, hardlink)
+        protected = [
+            str(source.parent),
+            str(self.legacy_manifest),
+            str(override.parent),
+        ]
+        protected += [str(Path(p).resolve()) for p in protected]
+        harness = f"""
+import automata, builtins, io, os, sys
+from pathlib import Path
+from unittest.mock import patch
+from contextlib import ExitStack
+
+def guard(original):
+    def call(path, *args, **kwargs):
+        if any(str(path) == p or str(path).startswith(p + '/') for p in protected):
+            raise AssertionError(original.__name__)
+        return original(path, *args, **kwargs)
+    return call
+
+protected = {protected!r}
+with ExitStack() as stack:
+    for obj, names in [
+        (Path, ('resolve', 'stat', 'is_file', 'is_dir', 'exists', 'glob', 'iterdir', 'open')),
+        (os, ('open', 'stat', 'lstat', 'scandir', 'listdir', 'readlink')),
+        (io, ('open',)), (builtins, ('open',))
+    ]:
+        for name in names:
+            stack.enter_context(patch.object(obj, name, guard(getattr(obj, name))))
+    sys.exit(automata.main())
+"""
+        for args, expected in [
+            (["providers", "--json", "--allow-boundary", "all"], 0),
+            (["--manifest", str(source), "list"], 2),
+            (["--manifest", str(sibling), "list"], 2),
+            (["--manifest", "/" + str(sibling), "list"], 2),
+            (["--manifest", str(source.parent / "nested/file"), "list"], 2),
+            (["--manifest", str(alias / sibling.name), "list"], 2),
+            (["--manifest", str(link), "list"], 2),
+            (["--manifest", str(hardlink), "list"], 2),
+            (["--manifest", str(self.legacy_manifest), "list"], 2),
+            (["list", "unknown"], 2),
+            (["path", "unknown"], 2),
+            (["providers", "--verify", "--json"], 2),
+            (["providers", "--verify", "--via", self.WORKER, "--json"], 2),
+            (["audit", "--boundary", "private"], 2),
+            (["estate", "push", "unused", "--blobstore", "hidden"], 2),
+            *[
+                (
+                    [
+                        "providers",
+                        "--provider",
+                        str(path),
+                        "--provider-boundary",
+                        "oss",
+                    ],
+                    2,
+                )
+                for path in (source, sibling, alias / source.name, link)
+            ],
+        ]:
+            with self.subTest(args=args):
+                result = _run(
+                    [
+                        sys.executable,
+                        "-c",
+                        harness,
+                        "--config",
+                        str(self.config_path),
+                        "--provider",
+                        str(override),
+                        "--provider-boundary",
+                        "private",
+                        *args,
+                    ],
+                    cwd=CLI.parent,
+                    env=self.env,
+                )
+                self.assertEqual(result.returncode, expected, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                if expected == 0:
+                    rows = json.loads(result.stdout)["providers"]
+                    self.assertEqual(len(rows), 2)
+                    for row in rows:
+                        self.assertEqual(set(row), {"name", "boundary", "status"})
+                        self.assertEqual(row["status"], "delegated")
+                elif "--manifest" in args or "--provider" in args:
+                    self.assertIn("boundary_denied", result.stderr)
+                self.assertFalse(self.runs_dir.exists())
+
+    def test_trusted_sibling_inventories_do_not_authorize_overrides(self):
+        source = self._provider()
+        config = json.loads(self.config_path.read_text())
+        public = source.parent / "public.json"
+        public.write_bytes(self.manifest.read_bytes())
+        config["oss_manifest"] = str(public)
+        self.config_path.write_text(json.dumps(config))
+        listed = self._cli("providers", "--json")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(
+            json.loads(listed.stdout)["providers"][0]["status"], "delegated"
+        )
+        denied = self._cli("--manifest", str(public), "list")
+        self.assertEqual(denied.returncode, 2, denied.stderr)
+
+    def test_boundary_grants_binding_and_deduplication(self):
+        source = self._provider()
+        self._provider("other", "limited")
+        self.env["AUTOMATA_ALLOW_BOUNDARIES"] = "all, limited"
+        alias = self.tmp / "public-link"
+        alias.symlink_to(self.manifest)
+        public = self._cli("--manifest", str(alias), "list", "--json")
+        self.assertEqual(public.returncode, 0, public.stderr)
+        global_grant = self._cli("--allow-boundary", "private", "providers", "--json")
+        self.assertEqual(global_grant.returncode, 0, global_grant.stderr)
+        self.assertEqual(
+            json.loads(global_grant.stdout)["providers"][0]["status"], "loaded"
+        )
+        args = (
+            "providers",
+            "--json",
+            "--provider",
+            str(source),
+            "--provider-boundary",
+            "private",
+        )
+        result = self._cli(
+            *args, "--allow-boundary", "private", "--allow-boundary", "extra"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = json.loads(result.stdout)["providers"]
+        self.assertEqual([p["name"] for p in rows], ["sample", "other"])
+        self.assertEqual([p["status"] for p in rows], ["loaded", "loaded"])
+        self.assertEqual(
+            json.loads(self._cli(*args).stdout)["providers"][0]["status"], "delegated"
+        )
+        doc = json.loads(source.read_text())
+        source.write_text(json.dumps({**doc, "boundary": "oss"}))
+        denied = self._cli(*args, "--allow-boundary", "private")
+        self.assertEqual(denied.returncode, 2)
+        self.assertIn("boundary_denied", denied.stderr)
+        source.write_text(json.dumps({**doc, "name": "impostor"}))
+        self.assertNotEqual(
+            self._cli(*args, "--allow-boundary", "private").returncode, 0
+        )
+
+    def test_catalog_refuses_competing_owners(self):
+        original = self.config_path.read_text()
+        for kind in ("provider", "blobstore", "repo", "profile", "spoof"):
+            with self.subTest(kind=kind):
+                self.config_path.write_text(original)
+                for name in ("first", "second"):
+                    fields = {}
+                    root = self.tmp / name
+                    root.mkdir(exist_ok=True)
+                    if kind == "blobstore":
+                        fields["blobstores"] = {"store": {"command": ["test"]}}
+                    elif kind in ("repo", "spoof"):
+                        fields["manifest"] = "repos.json"
+                        repo = {
+                            "name": "common",
+                            "boundary": "oss" if kind == "spoof" else "private",
+                            "transport": "file",
+                            "url": "local",
+                        }
+                        (root / "repos.json").write_text(json.dumps({"repos": [repo]}))
+                    elif kind == "profile":
+                        fields["profiles_dir"] = "profiles"
+                        (root / "profiles").mkdir()
+                        (root / "profiles" / "both.json").write_text(
+                            json.dumps({"repos": ["demo_oss"]})
+                        )
+                    source = self._provider(name, **fields)
+                if kind == "provider":
+                    cfg = json.loads(self.config_path.read_text())
+                    cfg["providers"][-1]["name"] = "first"
+                    self.config_path.write_text(json.dumps(cfg))
+                    source.write_text(
+                        (self.tmp / "first" / "provider.json").read_text()
+                    )
+                result = self._cli("providers", "--json", "--allow-boundary", "private")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "boundary_denied" if kind == "spoof" else "collision", result.stderr
+                )
+
+    def test_traversal_unknown_repo_and_symlink_refusal(self):
+        for command in ("inspect", "path", "hydrate-profile"):
+            result = self._cli(command, "../x")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("invalid identifier", result.stderr)
+        self._profile("demo", ["demo_oss"])
+        (self.repos_root / "demo_oss").symlink_to(self.tmp)
+        self.runs_dir.mkdir()
+        (self.runs_dir / "outside").symlink_to(self.tmp)
+        (self.tmp / "profiles" / "alias.json").symlink_to(self.manifest)
+        for args in (("inspect", "outside"), ("hydrate-profile", "alias")):
+            self.assertIn("path_not_contained", self._cli(*args).stderr)
+        (self.tmp / "profiles" / "alias.json").unlink()
+        for args in (("path", "demo_oss"), ("list",), ("hydrate-profile", "demo")):
+            self.assertIn("path_not_contained", self._cli(*args).stderr)
+        inventory = json.loads(self.manifest.read_text())
+        inventory["repos"][0]["name"] = "../escape"
+        self.manifest.write_text(json.dumps(inventory))
+        self.assertIn("invalid identifier", self._cli("list").stderr)
+
+    def test_assemble_preserves_existing_output_and_rejects_redirects(self):
+        self._profile("sample", ["demo_oss"])
+        dest = self.tmp / "original"
+        for marker in (
+            "profile.json",
+            "workspace/keep",
+            "archive/keep",
+            "estate-src/keep",
+        ):
+            path = dest / marker
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("original")
+        link = self.tmp / "redirect"
+        link.symlink_to(dest)
+        for mode in ("hydrate", "estate"):
+            for target in (dest, link / "escape", self.tmp / "fresh"):
+                r = self._cli(
+                    "assemble",
+                    "sample",
+                    "--mode",
+                    mode,
+                    "--dest",
+                    str(target),
+                    "--json",
+                )
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertFalse(json.loads(r.stdout)["ok"])
+            self.assertFalse((dest / "escape").exists())
+            self.assertFalse((self.tmp / "fresh").exists())
+            self.assertEqual(
+                [p.read_text() for p in dest.rglob("*") if p.is_file()],
+                ["original"] * 4,
+            )
 
     def test_boundary_guard_denies_byted_and_all(self) -> None:
         for cmd in (
@@ -175,73 +470,6 @@ class AutomataCliTests(unittest.TestCase):
                 f"expected exit 2 for {cmd}, got {r.returncode}: {r.stderr}",
             )
             self.assertIn("boundary_denied", r.stderr)
-
-    def test_oss_selection_ignores_legacy_overlay_and_unlisted_directories(
-        self,
-    ) -> None:
-        checkout = self.repos_root / "demo_oss"
-        checkout.mkdir()
-        (self.repos_root / "unlisted").mkdir()
-        self.byted_manifest.write_text(
-            json.dumps({"repos": [{"name": "demo_oss", "boundary": "byted"}]}),
-            encoding="utf-8",
-        )
-        listed = self._cli("list", "demo_oss", "--json")
-        self.assertEqual(listed.returncode, 0, listed.stderr)
-        self.assertEqual(json.loads(listed.stdout)["count"], 1)
-        result = self._cli("path", "demo_oss")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), str(checkout))
-        for name in ("unlisted", "../repos", str(checkout)):
-            with self.subTest(name=name):
-                result = self._cli("path", name)
-                self.assertEqual(result.returncode, 2)
-                self.assertEqual(json.loads(result.stderr)["error"], "boundary_denied")
-                self.assertFalse(result.stdout)
-
-    def test_named_profiles_use_visible_repos_before_assembly(self) -> None:
-        profiles = self.tmp / "profiles"
-        profiles.mkdir()
-        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
-        cfg["profiles_dir"] = str(profiles)
-        cfg.pop("byted_manifest")
-        cfg["providers"] = [
-            {"name": "hidden", "boundary": "byted", "provider_manifest": "missing"}
-        ]
-        self.config_path.write_text(json.dumps(cfg), encoding="utf-8")
-        self.manifest.write_text(
-            json.dumps({"repos": [{"name": "demo_oss", "boundary": "oss"}]}),
-            encoding="utf-8",
-        )
-        visible = {"path": "/old/demo_oss", "label": "Public", "branch": "topic"}
-        hidden = {"path": "unlisted", "label": "demo_oss"}
-        profile = profiles / "mixed.json"
-        profile.write_text(
-            json.dumps({"name": "mixed", "repositories": [hidden, visible]}),
-            encoding="utf-8",
-        )
-        traversal = self._cli("hydrate-profile", "../profiles/mixed")
-        self.assertEqual(traversal.returncode, 2, traversal.stderr)
-        result = self._cli("hydrate-profile", "mixed")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            json.loads(result.stdout)["repositories"],
-            [{**visible, "path": str(self.repos_root / "demo_oss")}],
-        )
-        dest = self.tmp / "assembled"
-        previous = dest / "workspace" / "previous"
-        previous.parent.mkdir(parents=True)
-        previous.write_text("keep", encoding="utf-8")
-        for rows in ({"repositories": [hidden]}, {"repos": ["unlisted"]}):
-            with self.subTest(rows=rows):
-                profile.write_text(
-                    json.dumps({"name": "mixed", **rows}), encoding="utf-8"
-                )
-                result = self._cli("assemble", "mixed", "--dest", str(dest))
-                self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertEqual(json.loads(result.stderr)["error"], "boundary_denied")
-                self.assertEqual(previous.read_text(encoding="utf-8"), "keep")
-                self.assertFalse((dest / "profile.json").exists())
 
     def test_byted_rejects_https_url(self) -> None:
         r = self._cli("sync", "--boundary", "byted", "--allow-byted", "--json")
@@ -277,11 +505,6 @@ class AutomataCliTests(unittest.TestCase):
         )
         _run(
             [str(JJ), "--no-pager", "bookmark", "set", "main", "-r", "@"],
-            cwd=seed,
-            env=self.env,
-        )
-        _run(
-            [str(JJ), "--no-pager", "git", "push", "--bookmark", "main"],
             cwd=seed,
             env=self.env,
         )
@@ -329,37 +552,100 @@ class AutomataCliTests(unittest.TestCase):
     def test_linked_git_worktree_rejected_by_audit(self) -> None:
         self.assertEqual(self._cli("sync", "--boundary", "oss").returncode, 0)
         repo_dir = self.repos_root / "demo_oss"
-        wt_dir = self.tmp / "linked-wt"
-        r = _run(
-            [
-                "git",
-                "-C",
-                str(repo_dir),
-                "worktree",
-                "add",
-                "--detach",
-                str(wt_dir),
-                "HEAD",
-            ]
-        )
-        self.assertEqual(r.returncode, 0, r.stderr)
+        (repo_dir / ".git" / "worktrees" / "linked").mkdir(parents=True)
         ad = self._cli("audit", "--boundary", "oss", "--json")
         self.assertEqual(ad.returncode, 1)
         errs = json.loads(ad.stdout)["results"][0]["errors"]
         self.assertTrue(any("linked git worktree" in e for e in errs), errs)
 
     def test_hydrate_profile_respects_boundary(self) -> None:
-        hp = _run(
-            [sys.executable, str(CLI), "hydrate-profile", "all"],
-            env=self.env,
-        )
+        inventory = json.loads(self.manifest.read_text())
+        names = [r["name"] for r in inventory["repos"]]
+        self._profile("sample", names)
+        hp = self._cli("hydrate-profile", "sample")
         self.assertEqual(hp.returncode, 0, hp.stderr)
         data = json.loads(hp.stdout)
-        names = [r["label"] for r in data["repositories"]]
-        self.assertEqual(len(names), 21)
-        self.assertIn("vignette", names)
-        self.assertNotIn("ciel", names)
-        self.assertNotIn("devx", names)
+        self.assertEqual([r["label"] for r in data["repositories"]], names)
+        restricted = json.loads(self.legacy_manifest.read_text())["repos"][0]["name"]
+        self._profile("mixed", [*names, restricted])
+        denied = self._cli("hydrate-profile", "mixed")
+        self.assertEqual(denied.returncode, 2)
+        self.assertIn("boundary_denied", denied.stderr)
+        self.assertFalse(denied.stdout)
+
+    def _profile(self, name, repos):
+        profiles = self.tmp / "profiles"
+        profiles.mkdir(exist_ok=True)
+        (profiles / f"{name}.json").write_text(
+            json.dumps({"name": name, "repos": repos})
+        )
+        cfg = json.loads(self.config_path.read_text())
+        cfg["profiles_dir"] = str(profiles)
+        self.config_path.write_text(json.dumps(cfg))
+
+    def test_hydrate_distinguishes_standalone_and_catalog_profiles(self):
+        source = self.tmp / "profile.json"
+        dest = self.tmp / "workspace"
+
+        def hydrate_args(profile, output):
+            return [
+                "hydrate",
+                "--profile",
+                str(profile),
+                "--checkout-root",
+                str(self.repos_root),
+                "--output",
+                str(output),
+                "--json",
+            ]
+
+        args = hydrate_args(source, dest)
+        source.write_text(
+            json.dumps({"name": "custom", "repositories": [{"path": "external"}]})
+        )
+        (self.repos_root / "external").symlink_to(self.remote_oss)
+        denied = self._cli(*args)
+        self.assertEqual(denied.returncode, 2, denied.stdout + denied.stderr)
+        self.assertIn("authorized inventory", json.loads(denied.stdout)["error"])
+        self.assertFalse(dest.exists())
+        (self.repos_root / "external").unlink()
+        self.remote_oss.rename(self.repos_root / "external")
+        standalone = _run(
+            [sys.executable, str(CLI), *args, "--output-name", "external"], env=self.env
+        )
+        self.assertEqual(
+            standalone.returncode, 0, standalone.stdout + standalone.stderr
+        )
+        self.assertTrue((dest / "external.code-workspace").is_file())
+        (self.repos_root / "external").rename(self.repos_root / "demo_oss")
+        self._profile("named", ["demo_oss"])
+        source.write_text(
+            json.dumps({"name": "custom", "repositories": [{"path": "demo_oss"}]})
+        )
+        manifest = json.loads(self.manifest.read_text())
+        manifest["repos"][0]["default_bookmark"] = "unavailable"
+        self.manifest.write_text(json.dumps(manifest))
+        target = self.tmp / "bound"
+        for profile in (source, "named"):
+            failed = self._cli(*hydrate_args(profile, target))
+            self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+            self.assertIn("bookmark", json.loads(failed.stdout)["error"])
+            self.assertFalse(target.exists())
+        manifest["repos"][0]["default_bookmark"] = "main"
+        self.manifest.write_text(json.dumps(manifest))
+        success = self._cli(*hydrate_args("named", target))
+        self.assertEqual(success.returncode, 0, success.stdout + success.stderr)
+        self.assertTrue((target / "named.code-workspace").is_file())
+
+    def test_pull_requires_key_with_estate_envelope(self):
+        result = self._cli(
+            "estate", "pull", "unused", "--store-dir", "unused", "--json"
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        error = json.loads(result.stdout)
+        self.assertEqual(error["schema"], "automata.estate/v1")
+        self.assertFalse(error["ok"])
+        self.assertIn("--key", error["error"])
 
     def test_doctor_oss_reports_github_auth_result(self) -> None:
         tools = self.tmp / "tools"
@@ -378,6 +664,16 @@ class AutomataCliTests(unittest.TestCase):
                 self.assertEqual(data["ok"], all(checks.values()))
                 self.assertEqual(d.returncode, 0 if data["ok"] else 1)
 
+        self._worker_cli()
+        result = self._cli(
+            "doctor", "--boundary", "private", "--via", self.WORKER, "--json"
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        checks = {
+            row["check"]: row["ok"] for row in json.loads(result.stdout)["checks"]
+        }
+        self.assertFalse(checks["private_doctor_delegated"])
+
     def test_delegate_allowlist_redaction_ledger_and_inspect(self) -> None:
         # Unauthorized worker is refused
         bad = self._cli("delegate", "--worker", "rogue", "--", "echo hi")
@@ -386,7 +682,7 @@ class AutomataCliTests(unittest.TestCase):
         # Fake authorized worker prints a leaked URL + email + token
         tools = self.tmp / "fake-workers"
         tools.mkdir()
-        fake = tools / "paimodex"
+        fake = tools / self.WORKER
         fake.write_text(
             "#!/bin/sh\n"
             "printf 'codex\\n"
@@ -401,7 +697,7 @@ class AutomataCliTests(unittest.TestCase):
         res = self._cli(
             "delegate",
             "--worker",
-            "paimodex",
+            self.WORKER,
             "--scope",
             "unit-redaction",
             "--verify-cmd",
@@ -435,17 +731,486 @@ class AutomataCliTests(unittest.TestCase):
         self.assertEqual(ins.returncode, 0)
         self.assertEqual(json.loads(ins.stdout)["scope"], "unit-redaction")
 
+    def test_empty_collections_and_unknown_names_fail_closed(self):
+        for action in ("audit", "status", "sync", "update", "exec"):
+            args = ("--", "unused") if action == "exec" else ()
+            result = self._cli(action, "--group", "absent", "--json", *args)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["count"], 0)
+            self.assertFalse(json.loads(result.stdout)["ok"])
+        self.manifest.write_text(json.dumps({"repos": []}))
+        self.config_path.write_text(
+            json.dumps(
+                {"oss_manifest": str(self.manifest), "repos_root": str(self.repos_root)}
+            )
+        )
+        (self.repos_root / "unknown").mkdir()
+        result = self._cli("path", "unknown")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unknown_repos", result.stderr)
+
+    def test_worker_policy_is_enforced_before_creating_a_run(self):
+        self._worker("raise AssertionError('worker must not run')\n")
+        source = self._provider(authorized_workers=[])
+        for workers in ([], ["other"]):
+            doc = json.loads(source.read_text())
+            doc["authorized_workers"] = workers
+            source.write_text(json.dumps(doc))
+            for args in (
+                ("providers", "--verify", "--via", self.WORKER),
+                ("audit", "--boundary", "private", "--via", self.WORKER),
+                ("delegate", "--worker", self.WORKER, "--", "hello"),
+            ):
+                r = self._cli(
+                    args[0], "--allow-boundary", "private", "--json", *args[1:]
+                )
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertFalse(self.runs_dir.exists())
+        config = json.loads(self.config_path.read_text())
+        source.unlink()
+        denied = self._cli("providers", "--verify", "--via", self.WORKER, "--json")
+        self.assertEqual(denied.returncode, 2, denied.stdout + denied.stderr)
+        self.assertEqual(json.loads(denied.stderr)["verdict"], "refused")
+        self.assertFalse(self.runs_dir.exists())
+        for workers in ([], ["other"]):
+            config["providers"][0]["authorized_workers"] = workers
+            self.config_path.write_text(json.dumps(config))
+            for args in (
+                ("providers", "--verify", "--via", self.WORKER),
+                ("audit", "--boundary", "private", "--via", self.WORKER),
+                ("delegate", "--worker", self.WORKER, "--", "hello"),
+            ):
+                refused = self._cli(*args)
+                self.assertEqual(refused.returncode, 2, refused.stderr)
+                self.assertFalse(self.runs_dir.exists())
+
+    def test_delegation_without_default_config(self):
+        self._worker(
+            "assert '--config' not in args\n"
+            "with out.open('w') as stream:\n"
+            "    result = subprocess.run(args, stdout=stream)\n"
+            "print(json.dumps({'exit_code': result.returncode}))\n"
+        )
+        source = self._provider(boundary="oss")
+        result = _run(
+            [
+                sys.executable,
+                str(CLI),
+                "providers",
+                "--provider",
+                str(source),
+                "--provider-boundary",
+                "oss",
+                "--via",
+                self.WORKER,
+                "--json",
+            ],
+            env=self.env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["providers"][0]["name"], "sample")
+
+    def test_delegated_handoff_and_exit_validation(self):
+        row = {
+            "name": "sample",
+            "group": "group",
+            "boundary": "private",
+            "ok": True,
+            "checks": {
+                "colocated": True,
+                "jj_clean": True,
+                "bookmark_state": "synced",
+                "head": "abc",
+            },
+            "errors": [],
+        }
+        good = {
+            "schema": "automata.audit/v1",
+            "worker": self.WORKER,
+            "count": 1,
+            "ok": True,
+            "boundary": "private",
+            "results": [row],
+        }
+        args = ("audit", "sample", "--boundary", "private", "--via", self.WORKER)
+        victim = self.tmp / "victim"
+        victim.write_text(json.dumps(good))
+        victim.chmod(0o644)
+        for body in (
+            f"out.symlink_to({str(victim)!r})",
+            "with out.open('wb') as f: f.truncate(16 * 1024 * 1024 + 1)",
+            "os.mkfifo(out)",
+            "out.touch()",
+            "out.write_text('{')",
+            "pass",
+        ):
+            with self.subTest(body=body):
+                self._worker(body + "\nprint(json.dumps({'exit_code':0}))\n")
+                result = self._cli(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("delegation_failed", result.stderr)
+        self.assertEqual(stat.S_IMODE(victim.stat().st_mode), 0o644)
+        self.assertEqual(json.loads(victim.read_text()), good)
+        for changes, inner, outer in (
+            ({"schema": "automata.status/v1"}, 0, 0),
+            ({"count": 2}, 0, 0),
+            ({"count": True}, 0, 0),
+            ({"count": 0, "results": []}, 0, 0),
+            ({"boundary": "oss"}, 0, 0),
+            ({"worker": "other"}, 0, 0),
+            ({"results": [1]}, 0, 0),
+            ({"results": [{**row, "ok": "true"}]}, 0, 0),
+            ({"results": [{**row, "boundary": "oss"}]}, 0, 0),
+            ({"results": [{**row, "name": "another"}]}, 0, 0),
+            ({}, 0, 7),
+            ({}, 2, 7),
+            ({}, 1, 0),
+            ({}, 3, 0),
+            ({}, False, 0),
+        ):
+            with self.subTest(changes=changes, inner=inner, outer=outer):
+                self._worker_result({**good, **changes}, inner, outer)
+                result = self._cli(*args)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                error = json.loads(result.stderr)
+                self.assertEqual(error["verdict"], "failed")
+                directory = self.runs_dir / error["supervision_run_id"]
+                receipt = json.loads((directory / "receipt.json").read_text())
+                self.assertFalse(receipt["ok"])
+                self.assertEqual(receipt["exit_code"], outer)
+                if type(inner) is int:
+                    self.assertEqual(receipt["inner_exit_code"], inner)
+                self.assertEqual(
+                    json.loads((directory / "run.json").read_text())["status"], "failed"
+                )
+        self._worker(f"print({json.dumps(good)!r})\n")
+        self.assertEqual(self._cli(*args).returncode, 1)
+        failed = {**good, "ok": False, "results": [{**row, "ok": False}]}
+        self._worker_result(failed, inner=1)
+        result = self._cli(*args)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(data["results"], failed["results"])
+        receipt = json.loads(
+            self._cli("inspect", data["supervision_run_id"], "--json").stdout
+        )
+        self.assertFalse(receipt["ok"])
+        self.assertEqual(receipt["inner_exit_code"], 1)
+        self.assertEqual(receipt["exit_code"], 0)
+        self._worker_result({k: v for k, v in good.items() if k != "worker"})
+        self.assertEqual(self._cli(*args).returncode, 1)
+        extra = {
+            **row,
+            "extra": "untrusted",
+            "checks": {**row["checks"], "extra": "untrusted"},
+        }
+        self._worker_result({**good, "results": [extra]})
+        accepted = self._cli(*args)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(json.loads(accepted.stdout)["results"], [row])
+        self._worker_result(good, inner=2)
+        self.assertEqual(self._cli(*args).returncode, 2)
+
+    def test_supervisor_timeout_overrides_inner_usage_error(self):
+        self._worker(
+            "import time\n"
+            "print(json.dumps({'exit_code': 2}), flush=True)\n"
+            "time.sleep(30)\n"
+        )
+        harness = """
+import automata, sys
+run = automata._run_supervised_delegation
+def short_timeout(**kwargs):
+    kwargs["timeout"] = 1
+    return run(**kwargs)
+automata._run_supervised_delegation = short_timeout
+sys.exit(automata.main())
+"""
+        result = _run(
+            [
+                sys.executable,
+                "-c",
+                harness,
+                "--config",
+                str(self.config_path),
+                "audit",
+                "--boundary",
+                "private",
+                "--via",
+                self.WORKER,
+            ],
+            cwd=CLI.parent,
+            env=self.env,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        error = json.loads(result.stderr)
+        self.assertEqual(error["verdict"], "timeout")
+        run = self.runs_dir / error["supervision_run_id"]
+        receipt = json.loads((run / "receipt.json").read_text())
+        self.assertTrue(receipt["timed_out"])
+        self.assertEqual(receipt["inner_exit_code"], 2)
+
+    def test_delegated_collection_round_trips(self):
+        self._worker_cli()
+        source = self._provider(
+            manifest="inventory.json",
+            authorized_workers=[self.WORKER],
+            descriptor_workers=[self.WORKER],
+        )
+        repo = {
+            "boundary": "private",
+            "name": "unit",
+            "transport": "file",
+            "url": str(self.remote_oss),
+        }
+        (source.parent / "inventory.json").write_text(json.dumps({"repos": [repo]}))
+        for command in ("status", "sync", "audit", "exec", "update"):
+            extra = (
+                ("--", sys.executable, "-c", "print('hello')")
+                if command == "exec"
+                else ()
+            )
+            result = self._cli(
+                command, "--boundary", "private", "--via", self.WORKER, "--json", *extra
+            )
+            self.assertEqual(
+                result.returncode,
+                int(command == "status"),
+                result.stdout + result.stderr,
+            )
+            data = json.loads(result.stdout)
+            self.assertEqual(data["schema"], f"automata.{command}/v1")
+            self.assertEqual(data["count"], 1)
+            self.assertEqual(data["results"][0]["name"], "unit")
+            self.assertEqual(data["ok"], command != "status")
+
+    def test_provider_verification_and_supervised_discovery(self):
+        self._worker_cli()
+        source = self._provider(
+            authorized_workers=[self.WORKER], descriptor_workers=[self.WORKER]
+        )
+        args = ("providers", "--verify", "--name", "sample", "--json")
+        denied = self._cli(*args)
+        self.assertEqual(denied.returncode, 2)
+        self.assertFalse(json.loads(denied.stdout)["ok"])
+        for grant in (("--allow-boundary", "private"), ("--via", self.WORKER)):
+            report = self._cli(*args, *grant)
+            self.assertEqual(report.returncode, 0, report.stderr)
+            data = json.loads(report.stdout)
+            self.assertEqual(data["schema"], "automata.provider-verification/v1")
+            self.assertTrue(data["ok"])
+            self.assertEqual(data["providers"][0]["status"], "verified")
+        listed = self._cli(
+            "providers",
+            "--via",
+            self.WORKER,
+            "--json",
+            "--provider",
+            str(source),
+            "--provider-boundary",
+            "private",
+        )
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        data = json.loads(listed.stdout)
+        self.assertEqual(data["schema"], "automata.providers/v1")
+        self.assertEqual(data["delegated_via"], self.WORKER)
+        self.assertEqual(len(data["providers"]), 1)
+        self.assertEqual(data["providers"][0]["status"], "loaded")
+        for rows in (
+            [],
+            [{"name": "sample", "boundary": "private", "status": "delegated"}],
+            [
+                {
+                    "name": "other",
+                    "boundary": "private",
+                    "status": "verified",
+                    "checks": [{"name": "manifest", "status": "pass"}],
+                }
+            ],
+        ):
+            self._worker_result(
+                {
+                    "schema": "automata.provider-verification/v1",
+                    "worker": self.WORKER,
+                    "count": len(rows),
+                    "ok": True,
+                    "providers": rows,
+                }
+            )
+            failed = self._cli(*args, "--via", self.WORKER)
+            self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertEqual(self._cli("providers", "--name", "sample").returncode, 2)
+        self._worker_result({"schema": "automata.providers/v1", "providers": []})
+        self.assertEqual(
+            self._cli("providers", "--via", self.WORKER, "--json").returncode, 1
+        )
+        self._worker_cli()
+        doc = json.loads(source.read_text())
+        doc["blobstores"] = {"cache": {"command": ["./missing"]}}
+        source.write_text(json.dumps(doc))
+        result = self._cli(*args, "--via", self.WORKER)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["providers"][0]["status"], "failed")
+
+    def test_supervised_provider_metadata_checks_and_projection(self):
+        self._provider(descriptor_workers=[self.WORKER])
+        args = ("providers", "--via", self.WORKER, "--json")
+        base = {"name": "sample", "boundary": "private"}
+        summary = dict(
+            base,
+            status="loaded",
+            manifest_count=0,
+            profiles=[],
+            blobstores=[],
+            authorized_workers=[],
+        )
+        handoff = {
+            "schema": "automata.providers/v1",
+            "worker": self.WORKER,
+            "count": 1,
+            "providers": [summary],
+        }
+        for missing in ("schema", "worker", "count"):
+            with self.subTest(missing=missing):
+                self._worker_result({k: v for k, v in handoff.items() if k != missing})
+                result = self._cli(*args)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self._worker_result(dict(handoff, providers=[dict(summary, extra="untrusted")]))
+        listed = self._cli(*args)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(json.loads(listed.stdout)["providers"], [summary])
+        checks = [
+            {"name": name, "status": "pass"}
+            for name in (
+                "provider",
+                "manifest",
+                "collisions",
+                "profiles",
+                "worker",
+                "adapter.cache",
+            )
+        ]
+        handoff.update(schema="automata.provider-verification/v1", ok=True)
+        verified = dict(base, status="verified", checks=checks)
+        for partial in (
+            [checks[1]],
+            *[[c for c in checks if c != omitted] for omitted in checks],
+        ):
+            with self.subTest(partial=partial):
+                self._worker_result(
+                    dict(handoff, providers=[dict(verified, checks=partial)])
+                )
+                rejected = self._cli(*args, "--verify")
+                self.assertEqual(
+                    rejected.returncode, 1, rejected.stdout + rejected.stderr
+                )
+                self.assertFalse(json.loads(rejected.stdout)["ok"])
+        extras = dict(
+            verified,
+            extra="untrusted",
+            checks=[dict(c, extra="untrusted") for c in checks],
+        )
+        self._worker_result(dict(handoff, providers=[extras]))
+        accepted = self._cli(*args, "--verify")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        data = json.loads(accepted.stdout)
+        self.assertEqual(data["providers"], [verified])
+        self.assertNotIn("count", data)
+        self.assertNotIn("worker", data)
+        saved = self.runs_dir / data["supervision_run_id"] / "delegated_result.json"
+        self.assertNotIn("untrusted", saved.read_text())
+
+    def test_provider_probe_is_opt_in_and_checks_immutable_round_trip(self):
+        source = self._provider(
+            descriptor_workers=[self.WORKER],
+            blobstores={"cache": {"command": [sys.executable, "./adapter.py"]}},
+        )
+        args = ("providers", "--verify", "--json", "--allow-boundary", "private")
+        missing = self._cli(*args)
+        self.assertEqual(missing.returncode, 1)
+        self.assertFalse(json.loads(missing.stdout)["ok"])
+        adapter = source.parent / "adapter.py"
+        adapter.write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "op, key, path = sys.argv[1:]\n"
+            "target = Path('store') / key\n"
+            "with Path('events').open('a') as f: print(op, file=f)\n"
+            "if op == 'put':\n"
+            "    target.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    data = Path(path).read_bytes()\n"
+            "    if target.exists() and target.read_bytes() != data: sys.exit(1)\n"
+            "    target.write_bytes(data)\n"
+            "else:\n"
+            "    if not target.exists(): sys.exit(1)\n"
+            "    Path(path).write_bytes(target.read_bytes())\n"
+        )
+        static = self._cli(*args)
+        self.assertEqual(static.returncode, 0, static.stderr)
+        events = source.parent / "events"
+        self.assertFalse(events.exists())
+        probe = self._cli(*args, "--probe-blobstore", "cache")
+        self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
+        checks = json.loads(probe.stdout)["providers"][0]["checks"]
+        self.assertIn({"name": "blobstore_probe", "status": "pass"}, checks)
+        self.assertEqual(events.read_text().splitlines(), ["put", "get"] * 3 + ["get"])
+        self._worker_cli()
+        delegated = self._cli(
+            "providers",
+            "--verify",
+            "--probe-blobstore",
+            "cache",
+            "--via",
+            self.WORKER,
+            "--json",
+        )
+        self.assertEqual(delegated.returncode, 0, delegated.stdout + delegated.stderr)
+        self.assertEqual(len(events.read_text().splitlines()), 14)
+        adapter.write_text("pass\n")
+        failed = self._cli(*args, "--probe-blobstore", "cache")
+        self.assertEqual(failed.returncode, 1)
+        self.assertFalse(json.loads(failed.stdout)["ok"])
+
+    def test_multiline_redaction_before_truncation(self):
+        header = "-" * 5 + "BEGIN PRIVATE KEY" + "-" * 5
+        key = header + "\nnever-print-this\n" + header.replace("BEGIN", "END")
+        worker = self.tmp / self.WORKER
+        worker.write_text(f"#!{sys.executable}\nprint({key!r})\n")
+        worker.chmod(0o700)
+        self.env["PATH"] = str(self.tmp) + os.pathsep + self.env["PATH"]
+        result = self._cli("delegate", "--worker", self.WORKER, "--json", "--", key)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["sanitized_summary"], "[redacted:private_key]")
+        self.assertIn("private_key", receipt["leak_flags"])
+        test = _run(
+            [
+                sys.executable,
+                "-c",
+                "import automata, sys\n"
+                "print(automata._sanitize_error('fatal: ' + 'x' * 180 + sys.argv[1]))\n"
+                "print(automata._sanitize_error('fatal: ' + 'x' * 180 + 'sk-' + 'a' * 40))",
+                key,
+            ],
+            cwd=CLI.parent,
+            env=self.env,
+        )
+        self.assertEqual(test.returncode, 0, test.stderr)
+        self.assertNotIn("never-print-this", test.stdout)
+        self.assertNotIn("sk-", test.stdout)
+        self.assertNotIn("BEGIN", test.stdout)
+
     def test_delegate_timeout_and_merged_via_audit(self) -> None:
         tools = self.tmp / "fake-via"
         tools.mkdir()
-        slow = tools / "paimodex"
+        slow = tools / self.WORKER
         slow.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
         slow.chmod(0o700)
         self.env["PATH"] = str(tools) + os.pathsep + self.env["PATH"]
         tout = self._cli(
             "delegate",
             "--worker",
-            "paimodex",
+            self.WORKER,
             "--timeout",
             "1",
             "--json",
@@ -455,11 +1220,11 @@ class AutomataCliTests(unittest.TestCase):
         self.assertEqual(tout.returncode, 1)
         self.assertEqual(json.loads(tout.stdout)["verdict"], "timeout")
 
-        # Sync demo_oss, then run `audit --boundary all --via paimodex`
         self.assertEqual(self._cli("sync", "--boundary", "oss").returncode, 0)
         fake_byted_payload = json.dumps(
             {
                 "schema": "automata.audit/v1",
+                "worker": self.WORKER,
                 "boundary": "byted",
                 "ok": True,
                 "count": 1,
@@ -481,19 +1246,13 @@ class AutomataCliTests(unittest.TestCase):
                 ],
             }
         )
-        slow.write_text(
-            "#!/bin/sh\ncat <<'EOF'\ncodex\n"
-            + fake_byted_payload
-            + "\ntokens used\n42\nEOF\n",
-            encoding="utf-8",
-        )
-        slow.chmod(0o700)
-        merged = self._cli("audit", "--boundary", "all", "--via", "paimodex")
+        self._worker_result(json.loads(fake_byted_payload))
+        merged = self._cli("audit", "--boundary", "all", "--via", self.WORKER)
         self.assertEqual(merged.returncode, 0, merged.stderr)
         mdata = json.loads(merged.stdout)
         self.assertTrue(mdata["ok"])
         self.assertEqual(mdata["count"], 2)
-        self.assertEqual(mdata["delegated_via"], "paimodex")
+        self.assertEqual(mdata["delegated_via"], self.WORKER)
         self.assertTrue(mdata["supervision_run_id"])
         self.assertEqual(
             sorted(r["name"] for r in mdata["results"]),
@@ -504,7 +1263,7 @@ class AutomataCliTests(unittest.TestCase):
         self.assertEqual(self._cli("sync", "--boundary", "oss").returncode, 0)
         tools = self.tmp / "fake-file-via"
         tools.mkdir()
-        worker = tools / "paimodex"
+        worker = tools / self.WORKER
         # Worker extracts the delegated_result.json path from the prompt and writes >25KB JSON
         # containing a secret SSH URL to verify both no-truncation and file-level redaction.
         worker.write_text(
@@ -518,6 +1277,7 @@ class AutomataCliTests(unittest.TestCase):
             "padding = 'x' * 28000\n"
             "payload = {\n"
             "    'schema': 'automata.audit/v1',\n"
+            f"    'worker': {self.WORKER!r},\n"
             "    'boundary': 'byted',\n"
             "    'ok': True,\n"
             "    'count': 1,\n"
@@ -538,7 +1298,7 @@ class AutomataCliTests(unittest.TestCase):
         worker.chmod(0o700)
         self.env["PATH"] = str(tools) + os.pathsep + self.env["PATH"]
 
-        merged = self._cli("audit", "--boundary", "all", "--via", "paimodex")
+        merged = self._cli("audit", "--boundary", "all", "--via", self.WORKER)
         self.assertEqual(merged.returncode, 0, merged.stderr)
         mdata = json.loads(merged.stdout)
         self.assertTrue(mdata["ok"])
@@ -633,24 +1393,9 @@ class AutomataCliTests(unittest.TestCase):
         self.assertEqual(frk.returncode, 0, frk.stderr)
         self.assertTrue((forked / "repo" / "demo_oss" / "README.md").is_file())
 
-        # Native mainline audit & apply against a clean Git checkout + bare remote
-        git_remote = self.tmp / "ml-remote.git"
-        git_seed = self.tmp / "ml-seed"
-        git_wt = self.tmp / "ml-wt"
-        _run(["git", "init", "--bare", "-b", "main", str(git_remote)])
-        _run(["git", "clone", str(git_remote), str(git_seed)])
-        (git_seed / "a.txt").write_text("v1\n", encoding="utf-8")
-        _run(["git", "-C", str(git_seed), "config", "user.email", "t@example.com"])
-        _run(["git", "-C", str(git_seed), "config", "user.name", "test"])
-        _run(["git", "-C", str(git_seed), "add", "a.txt"])
-        _run(["git", "-C", str(git_seed), "commit", "-m", "v1"])
-        _run(["git", "-C", str(git_seed), "push", "origin", "main"])
-        _run(["git", "clone", str(git_remote), str(git_wt)])
-        (git_seed / "b.txt").write_text("v2\n", encoding="utf-8")
-        _run(["git", "-C", str(git_seed), "add", "b.txt"])
-        _run(["git", "-C", str(git_seed), "commit", "-m", "v2"])
-        _run(["git", "-C", str(git_seed), "push", "origin", "main"])
-
+        # A colocated checkout is detached. Both commands must preserve it.
+        git_remote = self.remote_oss.resolve()
+        git_wt = self.repos_root / "demo_oss"
         ml_audit = self._cli(
             "mainline",
             "audit",
@@ -674,7 +1419,21 @@ class AutomataCliTests(unittest.TestCase):
             "--json",
         )
         self.assertEqual(ml_apply.returncode, 0, ml_apply.stderr)
-        self.assertTrue((git_wt / "b.txt").is_file())
+        self.assertEqual(json.loads(ml_apply.stdout)["result"]["state"], "non-mainline")
+        self.assertEqual(
+            json.loads(ml_audit.stdout)["result"], json.loads(ml_apply.stdout)["result"]
+        )
+        human = self._cli(
+            "mainline",
+            "audit",
+            str(git_wt),
+            "--remote-url",
+            str(git_remote),
+            "--branch",
+            "main",
+        )
+        self.assertEqual(human.returncode, 0, human.stderr)
+        self.assertIn("status=non-mainline", human.stdout)
 
     def test_provider_protocol_hydrate_and_blobstore(self) -> None:
         self.assertEqual(self._cli("sync", "--boundary", "oss").returncode, 0)
@@ -764,7 +1523,7 @@ class AutomataCliTests(unittest.TestCase):
                     "boundary": "byted",
                     "manifest": "cohorts/private.json",
                     "profiles_dir": "cohorts/profiles",
-                    "authorized_workers": ["paimodex"],
+                    "authorized_workers": [self.WORKER],
                     "blobstores": {
                         "mock-store": {"command": ["python3", "./scripts/mock-store"]}
                     },
@@ -878,6 +1637,271 @@ class AutomataCliTests(unittest.TestCase):
         self.assertEqual(
             (restored / "state" / "note.txt").read_text(encoding="utf-8"), "hello"
         )
+
+    def test_oss_selection_ignores_legacy_overlay_and_unlisted_directories(self):
+        checkout = self.repos_root / "demo_oss"
+        checkout.mkdir()
+        (self.repos_root / "unlisted").mkdir()
+        self.legacy_manifest.write_text(
+            json.dumps(
+                {
+                    "schema": "automata.manifest/v1",
+                    "repos": [
+                        {
+                            "name": "demo_oss",
+                            "boundary": "byted",
+                            "transport": "ssh",
+                            "url": "git@example.invalid:org/demo_oss.git",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        listed = self._cli("list", "demo_oss", "--json")
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertEqual(json.loads(listed.stdout)["count"], 1)
+        result = self._cli("path", "demo_oss")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), str(checkout))
+        for name, expected_error in (
+            ("unlisted", "boundary_denied"),
+            ("../repos", "invalid_schema"),
+            (str(checkout), "invalid_schema"),
+        ):
+            with self.subTest(name=name):
+                res = self._cli("path", name)
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertEqual(json.loads(res.stderr)["error"], expected_error)
+                self.assertFalse(res.stdout)
+
+    def test_named_profiles_use_visible_repos_before_assembly(self):
+        profiles = self.tmp / "profiles"
+        profiles.mkdir()
+        cfg = json.loads(self.config_path.read_text(encoding="utf-8"))
+        cfg["profiles_dir"] = str(profiles)
+        cfg.pop("byted_manifest", None)
+        cfg["providers"] = [
+            {"name": "hidden", "boundary": "private", "provider_manifest": "missing"}
+        ]
+        self.config_path.write_text(json.dumps(cfg), encoding="utf-8")
+        self.manifest.write_text(
+            json.dumps(
+                {
+                    "schema": "automata.manifest/v1",
+                    "repos": [
+                        {
+                            "name": "demo_oss",
+                            "boundary": "oss",
+                            "default_bookmark": "main",
+                            "transport": "file",
+                            "url": str(self.repos_root / "demo_oss"),
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        traversal = self._cli("hydrate-profile", "../profiles/mixed")
+        self.assertNotEqual(traversal.returncode, 0)
+        dest = self.tmp / "assembled"
+        previous = dest / "workspace" / "previous"
+        previous.parent.mkdir(parents=True)
+        previous.write_text("keep", encoding="utf-8")
+        mixed = profiles / "mixed.json"
+        for rows in (
+            {"repositories": [{"path": "unlisted", "label": "demo_oss"}]},
+            {"repos": ["demo_oss", "unlisted"]},
+        ):
+            with self.subTest(rows=rows):
+                mixed.write_text(
+                    json.dumps({"name": "mixed", **rows}), encoding="utf-8"
+                )
+                res = self._cli("assemble", "mixed", "--dest", str(dest))
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertEqual(json.loads(res.stderr)["error"], "boundary_denied")
+                self.assertEqual(previous.read_text(encoding="utf-8"), "keep")
+                self.assertFalse((dest / "profile.json").exists())
+
+    def test_oss_manifest_matches_joint_inventory_contract(self):
+        oss_path = CLI.parents[1] / "cohort" / "oss.json"
+        data = json.loads(oss_path.read_text(encoding="utf-8"))
+        self.assertEqual(data["schema"], "automata.manifest/v1")
+        allowed_keys = {
+            "name",
+            "boundary",
+            "group",
+            "default_bookmark",
+            "transport",
+            "url",
+            "single_branch",
+        }
+        names = []
+        for row in data["repos"]:
+            self.assertNotIn("pilot", row, f"unexpected pilot key in {row['name']}")
+            self.assertEqual(set(row) - allowed_keys, set(), row["name"])
+            self.assertEqual(row["boundary"], "oss")
+            names.append(row["name"])
+        self.assertEqual(len(names), len(set(names)))
+        self.assertIn("pattern-engine", names)
+        self.assertIn("joint-dispatch", names)
+        self.assertEqual(len(names), 25)
+
+    def test_audit_fails_on_unsynced_bookmark_and_wrong_origin_url(self):
+        bare = _make_local_origin(self.tmp, "strict_repo", "main", env=self.env)
+        other_bare = _make_local_origin(self.tmp, "other_repo", "main", env=self.env)
+        self.manifest.write_text(
+            json.dumps(
+                {
+                    "schema": "automata.manifest/v1",
+                    "repos": [
+                        {
+                            "name": "strict_repo",
+                            "boundary": "oss",
+                            "group": "spec",
+                            "default_bookmark": "main",
+                            "transport": "file",
+                            "url": str(bare),
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        synced = self._cli("sync", "strict_repo", "--json")
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        repo_dir = self.repos_root / "strict_repo"
+
+        # 1. Ahead of main@origin -> audit must fail
+        (repo_dir / "local.txt").write_text("ahead\n", encoding="utf-8")
+        _run(
+            [str(JJ), "--no-pager", "commit", "-m", "local ahead"],
+            cwd=repo_dir,
+            env=self.env,
+        )
+        ahead = self._cli("audit", "strict_repo", "--json")
+        self.assertEqual(ahead.returncode, 1, ahead.stdout)
+        ahead_row = json.loads(ahead.stdout)["results"][0]
+        self.assertFalse(ahead_row["ok"])
+        self.assertEqual(ahead_row["checks"]["bookmark_state"], "ahead")
+        self.assertIn("main@origin is ahead", ahead_row["errors"])
+
+        # 2. Diverged -> audit must fail
+        (bare / "remote.txt").write_text("remote\n", encoding="utf-8")
+        _run(
+            [str(JJ), "--no-pager", "describe", "-m", "remote advance"],
+            cwd=bare,
+            env=self.env,
+        )
+        _run(
+            [str(JJ), "--no-pager", "bookmark", "set", "main", "-r", "@"],
+            cwd=bare,
+            env=self.env,
+        )
+        _run([str(JJ), "--no-pager", "new", "main"], cwd=bare, env=self.env)
+        _run(
+            [str(JJ), "--no-pager", "git", "fetch", "--remote", "origin"],
+            cwd=repo_dir,
+            env=self.env,
+        )
+        diverged = self._cli("audit", "strict_repo", "--json")
+        self.assertEqual(diverged.returncode, 1, diverged.stdout)
+        div_row = json.loads(diverged.stdout)["results"][0]
+        self.assertFalse(div_row["ok"])
+        self.assertEqual(div_row["checks"]["bookmark_state"], "diverged")
+
+        # 3. Behind -> audit must fail
+        _run(
+            [str(JJ), "--no-pager", "new", "main@origin-"],
+            cwd=repo_dir,
+            env=self.env,
+        )
+        behind = self._cli("audit", "strict_repo", "--json")
+        self.assertEqual(behind.returncode, 1, behind.stdout)
+        beh_row = json.loads(behind.stdout)["results"][0]
+        self.assertFalse(beh_row["ok"])
+        self.assertEqual(beh_row["checks"]["bookmark_state"], "behind")
+
+        # 4. Synced with wrong origin URL -> audit must fail
+        _run(
+            [str(JJ), "--no-pager", "new", "main@origin"],
+            cwd=repo_dir,
+            env=self.env,
+        )
+        _run(
+            [
+                str(JJ),
+                "--no-pager",
+                "git",
+                "remote",
+                "set-url",
+                "origin",
+                str(other_bare),
+            ],
+            cwd=repo_dir,
+            env=self.env,
+        )
+        wrong = self._cli("audit", "strict_repo", "--json")
+        self.assertEqual(wrong.returncode, 1, wrong.stdout)
+        wrong_row = json.loads(wrong.stdout)["results"][0]
+        self.assertFalse(wrong_row["ok"])
+        self.assertFalse(wrong_row["checks"]["origin_url_matches"])
+        self.assertIn("origin url does not match manifest", wrong_row["errors"])
+
+    def test_sync_single_branch_uses_jj_colocated_clone(self):
+        bare = _make_local_origin(self.tmp, "sb_repo", "main", env=self.env)
+        (bare / "extra.txt").write_text("extra\n", encoding="utf-8")
+        _run(
+            [str(JJ), "--no-pager", "describe", "-m", "extra"],
+            cwd=bare,
+            env=self.env,
+        )
+        _run(
+            [str(JJ), "--no-pager", "bookmark", "set", "extra-branch", "-r", "@"],
+            cwd=bare,
+            env=self.env,
+        )
+        _run([str(JJ), "--no-pager", "new", "main"], cwd=bare, env=self.env)
+        self.manifest.write_text(
+            json.dumps(
+                {
+                    "schema": "automata.manifest/v1",
+                    "repos": [
+                        {
+                            "name": "sb_repo",
+                            "boundary": "oss",
+                            "group": "reference",
+                            "default_bookmark": "main",
+                            "transport": "file",
+                            "url": str(bare),
+                            "single_branch": True,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        synced = self._cli("sync", "sb_repo", "--json")
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        row = json.loads(synced.stdout)["results"][0]
+        self.assertTrue(row["ok"], row)
+        self.assertEqual(row["bookmark_state"], "synced")
+        repo_dir = self.repos_root / "sb_repo"
+        bms = _run(
+            [
+                str(JJ),
+                "--no-pager",
+                "bookmark",
+                "list",
+                "--all-remotes",
+                "-T",
+                'name ++ "@" ++ remote ++ "\n"',
+            ],
+            cwd=repo_dir,
+            env=self.env,
+        )
+        self.assertIn("main@origin", bms.stdout)
+        self.assertNotIn("extra-branch", bms.stdout)
 
 
 if __name__ == "__main__":

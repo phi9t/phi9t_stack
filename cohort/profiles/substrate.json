@@ -4,6 +4,7 @@
   "repos": [
     "insula",
     "westphalia",
+    "joint-dispatch",
     "armada",
     "metalite",
     "ciel",

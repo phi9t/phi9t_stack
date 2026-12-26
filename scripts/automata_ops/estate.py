@@ -321,14 +321,22 @@ def _restore(
         _publish_directory(root, dest)
 
 
+def _put_verified(remote: BlobStore, key: str, source: Path, digest: str) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        readback = Path(tmp) / source.name
+        remote.put(key, source)
+        remote.get(key, readback)
+        _verify(readback, digest)
+
+
 def push(store: Path, key: str, remote: BlobStore) -> None:
-    """Upload a verified generation; the manifest is the publication marker."""
+    """Read back each upload and publish the manifest only after all objects verify."""
     objects = sorted(set(read_index(store, key).values()))
     for obj in objects:
         _verify(store / "objects" / obj, obj)
     for obj in objects:
-        remote.put(f"{key}/{obj}", store / "objects" / obj)
-    remote.put(f"{key}/manifest", store / key)
+        _put_verified(remote, f"{key}/{obj}", store / "objects" / obj, obj)
+    _put_verified(remote, f"{key}/manifest", store / key, key)
 
 
 def pull(store: Path, key: str, remote: BlobStore) -> None:

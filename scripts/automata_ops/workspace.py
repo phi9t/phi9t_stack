@@ -11,9 +11,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .blobstore import _key_parts, _publish_directory
+from .blobstore import _absolute_root, _key_parts, _publish_directory
 
-NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
 def read_profile(profile: dict[str, Any] | Path) -> dict[str, Any]:
@@ -22,10 +22,14 @@ def read_profile(profile: dict[str, Any] | Path) -> dict[str, Any]:
         if isinstance(profile, Path)
         else profile
     )
-    if not isinstance(spec, dict) or set(spec) - {"name", "title", "repositories"}:
+    if (
+        not isinstance(spec, dict)
+        or set(spec) - {"schema", "name", "title", "repositories"}
+        or ("schema" in spec and spec["schema"] != "automata.profile/v1")
+    ):
         raise ValueError("invalid workspace profile")
     name = spec.get("name")
-    if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
+    if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise ValueError("invalid workspace name")
     repos = spec.get("repositories")
     if (
@@ -46,7 +50,7 @@ def read_profile(profile: dict[str, Any] | Path) -> dict[str, Any]:
         path = Path(directory)
         basename = path.name if path.is_absolute() else directory
         if (
-            not NAME_PATTERN.fullmatch(basename)
+            not _NAME.fullmatch(basename)
             or ".." in path.parts
             or "\\" in directory
             or "\0" in directory
@@ -133,7 +137,12 @@ def hydrate(
     output_name: str | None = None,
 ) -> Path:
     """Publish a new directory; the explicit profile name supplies the filename if omitted."""
-    if output.exists() or output.is_symlink():
+    for parent in reversed(_absolute_root(output).parents):
+        if parent.is_symlink():
+            raise ValueError("workspace output traverses a symlink")
+        if parent.name == ".." and not parent.exists():
+            raise ValueError("workspace output backtracks through a missing directory")
+    if output.is_symlink() or output.exists():
         raise FileExistsError(output)
     spec = read_profile(profile)
     name = (
@@ -141,7 +150,7 @@ def hydrate(
         if output_name is None
         else output_name.removesuffix(".code-workspace")
     )
-    if not NAME_PATTERN.fullmatch(name):
+    if not _NAME.fullmatch(name):
         raise ValueError("invalid output name")
     base = checkout_root.resolve(strict=True)
     checkouts = []

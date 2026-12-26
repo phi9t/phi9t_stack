@@ -1,6 +1,6 @@
 {
   "name": "all",
-  "title": "All Automata Repositories",
+  "title": "All Kept Automata Repositories (41)",
   "repos": [
     "vignette",
     "phi9t_stack",
@@ -8,6 +8,7 @@
     "devx",
     "insula",
     "westphalia",
+    "joint-dispatch",
     "armada",
     "metalite",
     "ciel",
@@ -17,6 +18,8 @@
     "vaso",
     "ringbus",
     "island-training",
+    "ludis",
+    "makumo",
     "cashmere",
     "qcxb_stack",
     "qcxb_stack_workbench",
@@ -35,6 +38,7 @@
     "nccl_technica",
     "tensor_compile_technica",
     "mathforge-mini",
+    "pattern-engine",
     "ultron",
     "agentic_oncall_triage",
     "torchtitan",

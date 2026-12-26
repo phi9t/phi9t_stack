@@ -19,6 +19,36 @@ def run(repo: Path, *args: str) -> str:
     return proc.stdout.strip()
 
 
+def empty_checkout(repo: Path) -> None:
+    """An unborn branch is enough for the checkout and branch probes."""
+    metadata = repo / ".git"
+    (metadata / "objects").mkdir(parents=True)
+    (metadata / "refs/heads").mkdir(parents=True)
+    (metadata / "HEAD").write_text("ref: refs/heads/trunk\n")
+
+
+class ProfileSchemaTest(unittest.TestCase):
+    def test_legacy_and_tagged_explicit_profiles(self):
+        profile = {"name": "shelf", "repositories": [{"path": "app"}]}
+        tagged = dict(profile, schema="automata.profile/v1")
+        self.assertEqual(workspace.read_profile(profile), profile)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "profile.json"
+            path.write_text(json.dumps(tagged))
+            self.assertEqual(workspace.read_profile(path), tagged)
+
+    def test_wrong_or_non_string_schema_is_rejected(self):
+        for schema in ("automata.profile/v2", "", 1, None, False, [], {}):
+            with self.subTest(schema=schema), self.assertRaises(ValueError):
+                workspace.read_profile(
+                    {
+                        "schema": schema,
+                        "name": "shelf",
+                        "repositories": [{"path": "app"}],
+                    }
+                )
+
+
 class WorkspaceHydrationTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -26,8 +56,7 @@ class WorkspaceHydrationTest(unittest.TestCase):
         self.root = Path(scratch.name)
         self.base = self.root / "checkouts"
         self.repo = self.base / "app"
-        self.repo.mkdir(parents=True)
-        run(self.repo, "git", "init", "-q", "-b", "trunk")
+        empty_checkout(self.repo)
         self.out = self.root / "output"
         self.profile = {
             "name": "sample",
@@ -64,7 +93,7 @@ class WorkspaceHydrationTest(unittest.TestCase):
         self.assertFalse((self.out / "examples").exists())
 
     def test_refuses_unrequested_git_branch(self):
-        run(self.repo, "git", "symbolic-ref", "HEAD", "refs/heads/other")
+        (self.repo / ".git/HEAD").write_text("ref: refs/heads/other\n")
         with self.assertRaisesRegex(ValueError, "must already be on branch"):
             workspace.hydrate(self.base, self.out, profile=self.profile)
         self.assertEqual(
@@ -74,8 +103,7 @@ class WorkspaceHydrationTest(unittest.TestCase):
 
     def test_refuses_outside_roots_duplicate_aliases_and_bad_output_name(self):
         outside = self.root / "outside"
-        outside.mkdir()
-        run(outside, "git", "init", "-q")
+        empty_checkout(outside)
         (self.base / "escape").symlink_to(outside)
         (self.base / "alias").symlink_to(self.repo)
         for paths in (["escape"], [str(outside)], ["../outside"], ["app", "alias"]):
@@ -110,6 +138,29 @@ class WorkspaceHydrationTest(unittest.TestCase):
             workspace.hydrate(self.base, self.out, profile=self.profile)
         self.assertTrue(self.out.is_symlink())
         self.assertFalse(self.out.exists())
+
+    def test_refuses_symlink_ancestors_before_creating_output_parents(self):
+        target = self.root / "target"
+        target.mkdir()
+        link = self.root / "alias"
+        link.symlink_to(target, target_is_directory=True)
+        for output in (
+            link / "output",
+            link / "missing/deeper/output",
+            self.root / "new/../alias/output",
+        ):
+            with self.subTest(output=output):
+                with self.assertRaises(ValueError):
+                    workspace.hydrate(self.base, output, profile=self.profile)
+                self.assertEqual(list(target.iterdir()), [])
+                self.assertFalse((self.root / "new").exists())
+        self.assertTrue(link.is_symlink())
+
+    def test_creates_missing_output_parents_without_redirects(self):
+        output = self.base / "../missing/deeper/output"
+        path = workspace.hydrate(self.base, output, profile=self.profile)
+        self.assertEqual(path, output / "sample.code-workspace")
+        self.assertTrue(path.is_file())
 
     def test_publish_race_preserves_even_empty_directory(self):
         publish = workspace._publish_directory

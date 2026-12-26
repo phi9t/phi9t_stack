@@ -1,129 +1,336 @@
-# Automata Provider & Blobstore Protocol
+# Automata protocol v1
 
-`phi9t_stack` owns the generic Automata control plane (`scripts/automata.py`),
-engines (`scripts/automata_ops/`), OSS cohort manifest (`cohort/oss.json`),
-and OSS semantic profiles (`cohort/profiles/`). External private repositories
-plug into Automata as thin **providers** over versioned JSON and CLI contracts
-rather than duplicating engines or modifying `sys.path`.
+The host supplies configuration and grants. A provider supplies an inventory,
+profiles, or transfer commands. The host can list a restricted provider by name
+without reading any of its files.
 
-## Boundary Rule
+[protocol.py](../scripts/automata_ops/protocol.py) owns input validation,
+authorization, catalog construction, and verification. The CLI owns host
+overrides, dispatch, result handoff, and rendering. The requirements below
+also apply to CLI callers. A successful core check alone does not establish
+that a particular CLI or external worker implements the whole protocol.
 
-- `phi9t_stack` keeps only OSS manifests, generic engines, and synthetic tests.
-- Private provider repositories live outside `phi9t_stack` and carry their own
-  manifests, profiles, and transport adapters.
-- Host configuration (`~/.config/automata/config.json`) declares providers:
+## Authority and paths
+
+1. Read the host descriptor. Reserve each restricted provider directory and
+   each inventory path by its lexical name. An OSS `--manifest` override
+   cannot select a file in a restricted provider directory. Neither
+   `--provider` nor `--provider-boundary` can reassign a protected source.
+2. Allow `oss` implicitly. Deny every other boundary unless the host grants
+   that exact, case-sensitive name. The selector `all` never grants access.
+3. On denial, return only `name`, `boundary`, and `status: "delegated"`.
+   Do **zero** resolution, stat, existence checks, opens, directory scans,
+   globbing, or adapter discovery on that provider. This rule includes
+   command-line overrides, legacy inventory fallback, and name lookups.
+4. After authorization, check each symlink target before following it. Bind
+   the canonical source, provider name and boundary before admitting its
+   inventory. Never probe an unknown checkout to infer its boundary.
+
+The host can explicitly bind distinct adjacent files. An override has no
+such exception. Use a single-link file for an override because other hard
+link names cannot be checked without inspecting the protected tree.
+
+Repository, profile, run, provider, worker, and blobstore identifiers are
+single components matching `[A-Za-z0-9][A-Za-z0-9_.-]*`. This excludes
+`.`, `..`, leading hyphens, separators, whitespace, NUL, and controls.
+
+For provider-relative resources, reject empty paths, absolute paths, drive
+prefixes, backslashes, NUL, and every `..` segment **before** resolution.
+Even `a/../b` fails. After resolution the canonical path must stay under the
+provider root. Check individual profile files as well as the directory.
+A symlink cannot stand in for a profile file.
+
+## Host configuration
+
+### `automata.config/v1`
 
 ```json
 {
-  "repos_root": "/path/to/automata/repos",
-  "runs_dir": "/path/to/automata/runs",
-  "oss_manifest": "/path/to/phi9t_stack/cohort/oss.json",
-  "profiles_dir": "/path/to/phi9t_stack/cohort/profiles",
+  "schema": "automata.config/v1",
+  "repos_root": "/work/repos",
+  "runs_dir": "/work/runs",
+  "oss_manifest": "/work/cohort/oss.json",
+  "profiles_dir": "/work/cohort/profiles",
   "providers": [
     {
-      "name": "example-private",
+      "name": "sample",
       "boundary": "private",
-      "provider_manifest": "/path/to/provider/automata.provider.json"
+      "provider_manifest": "/work/sample/automata.provider.json",
+      "authorized_workers": ["worker-a"]
     }
   ]
 }
 ```
 
-- When a caller runs without permission for a restricted boundary (for example,
-  without the boundary allow flag), `automata` **must not**
-  open or `stat()` that provider's manifest or files. It reports only the
-  config-level descriptor (`status: "delegated"`) and routes work through
-  `--via <authorized-worker>`.
+The host reads `~/.config/automata/config.json` unless given a config path.
+The default checkout and run directories are `~/automata/repos` and
+`~/automata/runs`. The bundled inventory and profiles live in `cohort/oss.json`
+and `cohort/profiles/`. The default provider list is empty.
+When the default config is absent, supervised children also use defaults.
 
-## `automata.manifest/v1`
+Each descriptor can supply `authorized_workers`. The host checks this list
+before dispatch without opening the provider document. An empty list denies
+every worker. When a provider is already authorized, the host also checks
+the provider document's worker list. An omitted descriptor list leaves the
+host and loaded provider policies in force. To delegate access to a provider
+whose boundary the supervisor cannot read, list the worker in the trusted
+descriptor. Otherwise the supervisor refuses the new grant without a probe.
 
-The cohort inventory supplies repository names for `list`, `path`, `status`,
-`audit`, `sync`, `update`, `exec`, and named profiles. In OSS mode, Automata
-uses only entries marked `"boundary": "oss"`. It never consults a private
-overlay to classify an unknown name. An explicit request for a name outside
-the OSS inventory returns `boundary_denied` (exit 2), even if a directory
-with that name exists.
+The CLI applies `AUTOMATA_REPOS_ROOT`, `AUTOMATA_RUNS_DIR`, and the explicit
+manifest option ahead of configuration defaults. Configuration can carry
+one legacy `<boundary>_manifest` path in addition to `oss_manifest`. Use that
+fallback only after granting its boundary and only if no active provider
+supplies that boundary's inventory. Ignore obsolete worktree settings.
+
+Config, inventory, and profile documents can omit `schema` for compatibility.
+An explicit tag must be the exact v1 string for the document. Null, an empty
+string, and an unknown version all fail.
+
+## Provider inputs
+
+### `automata.provider/v1`
+
+```json
+{
+  "schema": "automata.provider/v1",
+  "name": "sample",
+  "boundary": "private",
+  "manifest": "inventory.json",
+  "profiles_dir": "profiles",
+  "authorized_workers": ["worker-a"],
+  "blobstores": {
+    "cache": {"command": ["python3", "./scripts/store.py"]}
+  }
+}
+```
+
+The provider tag, name, and boundary are mandatory. A display name inferred
+from a CLI path can be provisional. Only the authorized document can supply
+its final name. The boundary must always agree.
+
+The remaining fields declare capabilities. Resolve `manifest`, `profiles_dir`,
+and each command token starting with `./` under the canonical directory of
+the provider document. A command is a nonempty array of nonempty strings.
+A worker list narrows the host allowlist. An empty list excludes every
+worker. An omitted list leaves the host restriction in force.
+
+### `automata.manifest/v1`
 
 ```json
 {
   "schema": "automata.manifest/v1",
   "repos": [
     {
-      "name": "example-repo",
-      "boundary": "oss",
-      "group": "substrate",
+      "name": "library",
+      "boundary": "private",
+      "group": "tools",
       "default_bookmark": "main",
-      "transport": "ssh",
-      "url": "git@github.com:example/example-repo.git",
+      "transport": "https",
+      "url": "https://example.invalid/library.git",
       "single_branch": false
     }
   ]
 }
 ```
 
-## `automata.profile/v1`
+Each row requires a unique name, the owning inventory's boundary, a transport,
+and a matching URL. A restricted row cannot claim `oss`. Use `ssh` for SSH
+URLs or scp-style locations, `https` for HTTPS, and `file` for local paths or
+file URLs. The optional group is a string. The bookmark defaults to `main`.
+The boolean `single_branch` defaults to false. A manifest can specify
+`repos_root`. The host supplies the effective checkout root to the resolver.
 
-Workspace profile consumed by `hydrate-profile`, `assemble`, and `hydrate`:
+### `automata.profile/v1`
 
-- **Short form:** `{"name": "pilot", "title": "Pilot", "repos": ["repo-a"]}`
-- **Explicit form:**
-  `{"name": "pilot", "title": "Pilot", "repositories": [{"path": "repo-a", "label": "repo-a", "branch": "main"}]}`
+A profile has a name, an optional title, and exactly one nonempty repository
+list. A named file can supply the default name from its stem. The title
+defaults to the name. These forms select the same checkout.
 
-`hydrate-profile` and `assemble` take a profile name. Both forms keep only
-repositories in the visible inventory, in profile order. For an explicit
-entry Automata matches the last component of `path`, preserves the label
-and branch, and builds the path under the selected checkout root.
-If no repositories remain, both commands exit 2 before writing output.
-Use `automata hydrate-profile pilot-all` to preview the selection.
+```json
+{"schema":"automata.profile/v1","name":"pilot","repos":["library"]}
+```
 
-`hydrate --profile FILE` takes a standalone explicit profile and checks the
-listed checkouts against `--checkout-root` directly.
+```json
+{"name":"pilot","repositories":[{"path":"library","label":"library","branch":"main"}]}
+```
 
-## `automata.provider/v1`
+Catalog-bound hydration resolves each name against the active inventory.
+This applies to named profiles and to `hydrate` with an explicit `--config`,
+`--manifest` or `--provider`. An explicit path can be
+a checkout name or an absolute path to that direct child of the checkout
+root. Reject unknown repositories, symlink redirects, duplicate aliases,
+and conflicting branch pins. Preserve labels and use the inventory bookmark
+when the branch is absent. A failed selection fails the entire profile.
 
-Declared in `automata.provider.json` at the provider repository root:
+For standalone hydration, pass an explicit file and checkout root without
+those catalog options.
+
+```text
+automata hydrate --profile ./pilot.json --checkout-root /work/repos --output /work/pilot
+```
+
+The file supplies the explicit `repositories` list and any branch pins.
+Standalone hydration does not load a default host catalog. It accepts
+checkouts outside the bundled inventory, verifies each direct checkout
+under the supplied root, and checks every supplied branch or bookmark.
+
+`WorkspaceSpec.as_dict()` produces the explicit untagged form for the
+[workspace engine](../scripts/automata_ops/workspace.py). The engine also
+accepts tagged explicit profiles. Reject symlinks in the output or its
+ancestors before staging. Stage the selected output in a fresh private
+sibling directory and publish it with one exclusive atomic rename.
+Preserve pre-existing output and concurrent winners.
+
+## Discovery and verification
+
+Build the catalog from authorized owners only. Repeated bindings to the same
+canonical provider document coalesce when their descriptors agree. Reject
+distinct providers with one name, conflicting identities for one document,
+and competing repository, profile, or blobstore names. The base inventory
+and base profiles participate in these checks. Never choose by load order.
+
+### `automata.providers/v1`
+
+The `providers` array holds delegated descriptors or loaded summaries.
+A loaded summary adds `manifest_count`, `profiles`, `blobstores`, and
+`authorized_workers` to the provider identity and `status: "loaded"`.
+An invalid inventory is an error. Only a valid empty or absent inventory
+has a zero count. A supervised response can include `delegated_via` and
+`supervision_run_id`.
+
+### `automata.provider-verification/v1`
 
 ```json
 {
-  "schema": "automata.provider/v1",
-  "name": "example-private",
-  "boundary": "private",
-  "manifest": "cohorts/private.json",
-  "profiles_dir": "cohorts/profiles",
-  "authorized_workers": ["worker-a"],
-  "blobstores": {
-    "object-store": {
-      "command": ["python3", "./scripts/object-blobstore"]
-    }
-  }
+  "schema": "automata.provider-verification/v1",
+  "ok": true,
+  "providers": [{
+    "name": "sample",
+    "boundary": "private",
+    "status": "verified",
+    "checks": [
+      {"name": "provider", "status": "pass"},
+      {"name": "manifest", "status": "pass"},
+      {"name": "collisions", "status": "pass"},
+      {"name": "profiles", "status": "pass"},
+      {"name": "worker", "status": "pass"},
+      {"name": "adapter.cache", "status": "pass"},
+      {"name": "blobstore_probe", "status": "skipped"}
+    ]
+  }]
 }
 ```
 
-Validation rules:
-- `schema` must equal `"automata.provider/v1"`.
-- `name` and `boundary` must be non-empty strings.
-- `manifest` and `profiles_dir` resolve relative to `automata.provider.json`'s
-  parent directory and must stay contained within the provider root (absolute
-  paths and `..` traversal are rejected).
-- `authorized_workers` is an optional list of non-empty worker names.
-- `blobstores` maps a store name to `{"command": [...]}` with a non-empty list
-  of strings. Any command argument starting with `./` resolves relative to the
-  provider root and must stay contained within it.
+Each check has a name and a status of `pass`, `fail`, or `skipped`. Failures
+can include a stable code and sanitized detail. Recheck schemas, containment,
+referenced files, collisions, profile resolution, worker eligibility, and
+adapter availability. Any failed check makes `ok` false. Delegated metadata
+alone cannot certify a provider. A supervised report must include all five
+core checks above and an adapter check. Use `adapter.<name>` for each store
+and a skipped `adapter` check when there are none. Static verification runs
+no adapter.
 
-## `automata.blobstore/v1`
+## Transfers and estates
 
-CLI contract implemented by provider blobstore adapters and invoked by
-`automata_ops.blobstore.SubprocessBlobStore`:
+### `automata.blobstore/v1`
 
-- **Upload:** `<command...> put <key> <local_path> [extra_args...]`
-- **Download:** `<command...> get <key> <local_path> [extra_args...]`
+```text
+<command...> put <key> <local_path> [extra_args...]
+<command...> get <key> <local_path> [extra_args...]
+```
 
-Contract invariants:
-- `<key>` is always a strict relative slash-separated key
-  (`<snapshot-digest>/<object-digest>` or `<snapshot-digest>/manifest`).
-  Leading `/`, `..`, `\`, empty segments, and NUL bytes are rejected.
-- Exit code `0` indicates success; any non-zero exit fails the operation.
-- On `get`, `<local_path>` must exist as a file when the command exits `0`.
-- `automata_ops.estate` owns archive format (`estate/v1`), SHA-256 verification,
-  manifest-last upload ordering, and staged atomic publication. The adapter
-  owns only single-file transfer, authentication, and backend-specific flags.
+Run an argument vector in the provider directory with closed stdin, discarded
+stdout and stderr, a timeout, and no shell. Pass absolute local paths. Report only
+the operation, failure category, and return code. Keep commands, paths,
+credentials, and child output out of errors.
+
+Keys are relative slash-separated components. Reject empty components,
+`.`, `..`, backslashes, drive prefixes, NUL, and option-like subprocess
+components. Local storage must refuse symlinks in the root, prefix, or key.
+Estate keys are `<snapshot>/<object>` or `<snapshot>/manifest`. Both digests
+are 64 lowercase hexadecimal SHA-256 characters.
+
+A successful put preserves the bytes under an immutable key. Repeating the
+same bytes must succeed. Conflicting bytes must fail. A missing key must
+produce a nonzero get exit. For a download, supply an absent filename in a
+private sibling directory. After exit zero, require a regular non-symlink
+file, sync it, then replace the destination atomically. Reject a symlink
+destination. A failed transfer must leave the old destination intact.
+
+The opt-in probe uses a fresh synthetic key. It checks exact readback after
+each of two identical puts, conflicting-write refusal, preservation of the
+original bytes, and missing-key failure. Use disposable storage or a retention
+policy. The protocol has no delete operation.
+
+### Persisted `estate/v1` and CLI `automata.estate/v1`
+
+The [estate engine](../scripts/automata_ops/estate.py) persists an `estate/v1`
+manifest whose `entries` map selections to object digests. Verify the source
+objects locally. After each upload, download the object into private staging
+and verify its SHA-256 against the object digest. Upload the manifest only
+after every object passes. Read the manifest back and verify its SHA-256
+against the snapshot key before reporting success. On pull, fetch the pinned
+manifest first, verify its digest and each object in staging, then publish
+the whole generation atomically. The CLI's `automata.estate/v1` response
+reports the action, `ok`, key, and operation-specific locations or store
+selection. It cannot serve as the stored manifest.
+
+## Supervision and errors
+
+### `automata.run/v1`
+
+Authorize the worker before creating a run or dispatching work. The worker
+must belong to the host allowlist and any provider allowlist. Create an
+exclusive private run directory using a validated run ID. Record `run_id`,
+`worker`, `model`, `scope`, `started_at`, `timeout_s`, `status`,
+`prompt_leak_flags`, and a sanitized `prompt_preview`. Transition from
+`running` to a terminal status and record `finished_at`.
+
+### `automata.delegation/v1`
+
+A refusal carries `worker`, `scope`, `error`, `ok: false`, and
+`verdict: "refused"`. A completed receipt binds the run and worker to the
+scope, timing, process exit, timeout, verifier result, leak flags, sanitized
+summary, verdict, and `ok`.
+
+1. Use a file-backed handoff in the run directory. Treat stdout as diagnostics.
+   Open the result without following links. Check the same descriptor for
+   regular-file type and a positive size within the configured byte limit.
+   Bound the read itself and reject size changes or malformed JSON.
+2. Reconcile the worker exit and the inner operation exit independently.
+   Both must be zero for success. A failed requested verifier also blocks
+   success. An outer failure or timeout returns 1 even when the inner
+   operation reports a usage error.
+3. Require the expected schema, the dispatched `worker`, and an integer
+   `count` equal to the number of results, providers or doctor checks.
+   These handoff fields do not change public v1 output. Check the boundary,
+   typed rows and requested identities. Match the complete selection exactly.
+4. Sanitize the entire result before truncation or projection. Preserve leak
+   flags. Retain only declared row and check fields. Reconcile
+   uncertain effects before retrying the run.
+
+### `automata.error/v1`
+
+An error envelope requires `schema` and `error`. It can add a field, a
+sanitized message, or command-specific supervision metadata. Exit 0 indicates
+success, 1 an operational or verification failure, and 2 an authorization
+or usage refusal.
+
+## Verified model references
+
+The verified Vignette specifications define the safety properties for each
+transition. Their finite examples illustrate the rules, including the handoff
+size bound. Production limits belong to the host.
+
+Two publication rules differ in v1. The assembly model publishes a workspace
+and estate together. Each `assemble` invocation publishes one of them, with
+no joint transaction across invocations. The transfer model allows atomic
+replacement of an existing generation. In v1, `estate pull` requires a fresh
+destination and leaves an existing generation intact.
+
+| Specification | Property |
+| --- | --- |
+| `vignette/models/automata/boundary.py` | Exact grants before probes and unambiguous source bindings |
+| `vignette/models/automata/delegation.py` | Authorized dispatch, bounded file handoff, reconciled exits, and redacted receipts |
+| `vignette/models/automata/transfer.py` | Immutable byte identities, fresh staging, and complete generation publication |
+| `vignette/models/automata/assembly.py` | Pinned checkouts, exclusive publication, and preservation of existing output |

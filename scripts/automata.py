@@ -10,13 +10,16 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,19 +29,16 @@ from automata_ops import (
     SubprocessBlobStore,
     estate,
     mainline,
+    protocol,
     workspace,
 )
+from automata_ops.blobstore import _absolute_root, _key_parts, _publish_directory
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "automata" / "config.json"
-DEFAULT_AUTOMATA_ROOT = Path.home() / "automata"
 DEFAULT_OSS_MANIFEST = REPO_ROOT / "cohort" / "oss.json"
-DEFAULT_PROFILES_DIR = REPO_ROOT / "cohort" / "profiles"
 DEFAULT_JJ_BIN = Path.home() / ".local" / "bin" / "jj"
-DEFAULT_DEVX_WORKTREE = (
-    Path.home() / "workspace" / "devx" / ".worktrees" / "automata-jj-colocate"
-)
 PAIMODEX_JJ_CONFIG = (
     Path.home()
     / ".local"
@@ -51,20 +51,30 @@ PAIMODEX_JJ_CONFIG = (
 )
 HOST_JJ_CONFIG = Path.home() / ".config" / "jj" / "config.toml"
 
+LEGACY_BOUNDARY = "byted"
 AUTHORIZED_WORKERS = ("paimodex", "inkodex", "dsrv", "qwendo", "mustang")
 
 _REDACTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     (
         "private_key",
-        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----"),
+        re.compile(
+            r"-----BEGIN (?:[A-Z0-9-]+ )*PRIVATE KEY-----.*?"
+            r"(?:-----END (?:[A-Z0-9-]+ )*PRIVATE KEY-----|\Z)",
+            re.DOTALL,
+        ),
         "[redacted:private_key]",
     ),
     (
         "github_token",
-        re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
+        re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"),
         "[redacted:token]",
     ),
-    ("api_key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "[redacted:api_key]"),
+    ("api_key", re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "[redacted:api_key]"),
+    (
+        "url_credentials",
+        re.compile(r"((?:https?|ssh)://)[^/\s@]+@([^/\s\"'<>]+)(?:/[^\s\"'<>]*)?"),
+        r"\1\2/[redacted]",
+    ),
     (
         "byted_ssh_url",
         re.compile(r"git@code\.byted\.org:[^\s\"'<>]+"),
@@ -77,7 +87,9 @@ _REDACTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ),
     (
         "corp_email",
-        re.compile(r"[A-Za-z0-9._%+-]+@bytedance\.com", re.IGNORECASE),
+        re.compile(
+            r"(?<![A-Za-z0-9._%+-])" r"[A-Za-z0-9._%+-]+@bytedance\.com", re.IGNORECASE
+        ),
         "[redacted:email]",
     ),
 ]
@@ -102,48 +114,241 @@ def _atomic_write(path: Path, text: str, mode: int = 0o600) -> None:
             os.unlink(tmp_name)
 
 
-def _load_runtime_config(args: argparse.Namespace) -> dict[str, Any]:
-    cfg_path = (
-        Path(args.config) if getattr(args, "config", None) else DEFAULT_CONFIG_PATH
-    )
-    cfg: dict[str, Any] = {}
-    if cfg_path.is_file():
-        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-    env_repos = os.environ.get("AUTOMATA_REPOS_ROOT")
-    env_runs = os.environ.get("AUTOMATA_RUNS_DIR")
-    env_byted = os.environ.get("AUTOMATA_BYTED_MANIFEST")
-    providers = list(cfg.get("providers") or [])
-    cli_provider = getattr(args, "provider", None)
-    if cli_provider:
-        providers.append(
+def _check_root(root: Path, field: str) -> None:
+    if ".." in root.parts or root.resolve() != _absolute_root(root):
+        raise protocol.ContainmentError(field, "root contains a redirect")
+
+
+def _checked_child(root: Path, name: str, field: str) -> Path:
+    protocol.validate_identifier(name, field)
+    _check_root(root, field)
+    if (root / name).is_symlink():
+        raise protocol.ContainmentError(field, "unexpected symlink")
+    return protocol.resolve_contained_path(root, name, field)
+
+
+def _base_profiles(root: Path) -> dict[str, protocol.Profile]:
+    profiles = {}
+    _check_root(root, "profiles_dir")
+    if not root.exists():
+        return profiles
+    for path in sorted(root.iterdir()):
+        if path.suffix == ".json":
+            name = protocol.validate_identifier(path.stem, "profile.name")
+            source = _checked_child(root, path.name, "profile")
+            profiles[name] = protocol.validate_profile(
+                protocol._read_json(source, "profile"), default_name=name
+            )
+    return profiles
+
+
+@dataclass(frozen=True)
+class Runtime:
+    config: protocol.Config
+    config_path: Path | None
+    allowed: frozenset[str]
+    override: protocol.ProviderRef | None
+    manifest_override: str | None
+    worker: str | None
+
+    @property
+    def refs(self) -> tuple[protocol.ProviderRef, ...]:
+        return self.config.providers + ((self.override,) if self.override else ())
+
+    @cached_property
+    def bindings(self) -> protocol.SourceBindings:
+        bindings = protocol.SourceBindings(
+            self.refs, self.legacy, self.config.oss_manifest
+        )
+        if self.override:
+            bindings.check(self.override.provider_manifest, self.override.boundary)
+        if self.manifest_override:
+            bindings.check(self.config.oss_manifest, "oss")
+        for ref in self.refs:
+            bindings.bind_provider(ref, self.allowed, override=ref is self.override)
+        return bindings
+
+    @property
+    def legacy(self) -> dict[str, Path]:
+        if self.config.legacy_boundary and self.config.legacy_manifest:
+            return {self.config.legacy_boundary: self.config.legacy_manifest}
+        return {}
+
+    @cached_property
+    def providers(self) -> list[protocol.ProviderResult]:
+        # A CLI display name is provisional. Configured identities are always binding.
+        if self.refs:
+            _ = self.inventory  # Check source bindings before the first provider probe.
+        sources: list[protocol.ProviderResult] = []
+        for ref in self.refs:
+            provider = protocol.load_provider(
+                ref,
+                self.allowed,
+                provisional_name=ref is self.override,
+                bindings=self.bindings,
+            )
+            if provider not in sources:
+                sources.append(provider)
+        return sources
+
+    @cached_property
+    def inventory(self) -> tuple[protocol.Manifest, dict[str, Path]]:
+        legacy = self.legacy
+        path = self.bindings.resolve(
+            self.config.oss_manifest,
+            "oss",
+            self.allowed,
+            override=bool(self.manifest_override),
+        )
+        self.bindings.reserve(path, "oss")
+        raw = protocol._read_json(path, "oss_manifest")
+        base = protocol.validate_manifest(raw, boundary="oss")
+        root = self.config.repos_root
+        if (
+            self.config.oss_manifest != DEFAULT_OSS_MANIFEST
+            and base.repos_root
+            and not os.environ.get("AUTOMATA_REPOS_ROOT")
+        ):
+            root = base.repos_root
+        # Older inventories carried the fallback instead of the host descriptor.
+        assert isinstance(raw, dict)
+        embedded = protocol.validate_config(
             {
-                "name": Path(cli_provider).absolute().parent.name,
-                "boundary": "byted",
-                "provider_manifest": str(cli_provider),
+                k: v
+                for k, v in raw.items()
+                if k.endswith("_manifest") and k != "oss_manifest"
             }
         )
-    return {
-        "config_path": str(cfg_path),
-        "repos_root": Path(
-            env_repos or cfg.get("repos_root") or str(DEFAULT_AUTOMATA_ROOT / "repos")
-        ),
-        "runs_dir": Path(
-            env_runs or cfg.get("runs_dir") or str(DEFAULT_AUTOMATA_ROOT / "runs")
-        ),
-        "oss_manifest": Path(
-            getattr(args, "manifest", None)
-            or cfg.get("oss_manifest")
-            or str(DEFAULT_OSS_MANIFEST)
-        ),
-        "profiles_dir": Path(cfg.get("profiles_dir") or str(DEFAULT_PROFILES_DIR)),
-        "byted_manifest": (
-            Path(env_byted or cfg["byted_manifest"])
-            if (env_byted or cfg.get("byted_manifest"))
-            else None
-        ),
-        "devx_worktree": Path(cfg.get("devx_worktree") or str(DEFAULT_DEVX_WORKTREE)),
-        "providers": providers,
-    }
+        if embedded.legacy_boundary and embedded.legacy_manifest:
+            legacy[embedded.legacy_boundary] = embedded.legacy_manifest
+            self.bindings.reserve(embedded.legacy_manifest, embedded.legacy_boundary)
+        return replace(base, repos_root=root), legacy
+
+    @property
+    def hidden(self) -> set[str]:
+        boundaries = {r.boundary for r in self.refs} | set(self.inventory[1])
+        return {b for b in boundaries if not protocol.boundary_allowed(b, self.allowed)}
+
+    @cached_property
+    def catalog(self) -> protocol.Catalog:
+        base, legacy = self.inventory
+        for boundary, path in legacy.items():
+            if not protocol.boundary_allowed(boundary, self.allowed) or any(
+                isinstance(p, protocol.Provider)
+                and p.boundary == boundary
+                and p.spec.manifest
+                for p in self.providers
+            ):
+                continue
+            source = self.bindings.resolve(
+                path, boundary, self.allowed, override=bool(self.manifest_override)
+            )
+            extra = protocol.validate_manifest(
+                protocol._read_json(source, "legacy_manifest"), boundary=boundary
+            )
+            if {r.name for r in base.repos}.intersection(r.name for r in extra.repos):
+                raise protocol.CollisionError("repo.name", "duplicate repository name")
+            base = replace(base, repos=base.repos + extra.repos)
+        return protocol.build_catalog(
+            base, _base_profiles(self.config.profiles_dir), self.providers
+        )
+
+    def require_worker(self, worker: str, *, grants: set[str] | None = None) -> None:
+        if worker not in AUTHORIZED_WORKERS:
+            raise protocol.BoundaryDenied("worker", "unauthorized worker")
+        for ref in self.refs:
+            if ref.authorized_workers is not None:
+                if worker in ref.authorized_workers:
+                    continue
+                raise protocol.BoundaryDenied("worker", "worker denied by descriptor")
+            if (
+                not grants
+                or ref.boundary not in grants
+                or protocol.boundary_allowed(ref.boundary, self.allowed)
+            ):
+                continue
+            # A repeated CLI path cannot add to the trusted descriptor's grants.
+            if ref is self.override and any(
+                r.boundary == ref.boundary
+                and _absolute_root(r.provider_manifest)
+                == _absolute_root(ref.provider_manifest)
+                for r in self.config.providers
+            ):
+                continue
+            raise protocol.BoundaryDenied(
+                "worker", "descriptor worker authorization required"
+            )
+        for provider in self.providers:
+            if isinstance(provider, protocol.Provider):
+                workers = provider.spec.authorized_workers
+                if workers is not None and worker not in workers:
+                    raise protocol.BoundaryDenied("worker", "worker denied by provider")
+
+
+def _load_runtime_config(args: argparse.Namespace) -> Runtime:
+    path = Path(args.config) if args.config else DEFAULT_CONFIG_PATH
+    if not args.config and not path.is_file():
+        path = None
+    raw = protocol._read_json(path, "config") if path is not None else {}
+    config = protocol.validate_config(raw)
+    if os.environ.get("AUTOMATA_BYTED_MANIFEST"):
+        config = replace(
+            config,
+            legacy_boundary=LEGACY_BOUNDARY,
+            legacy_manifest=Path(os.environ["AUTOMATA_BYTED_MANIFEST"]),
+        )
+    config = replace(
+        config,
+        repos_root=Path(os.environ.get("AUTOMATA_REPOS_ROOT") or config.repos_root),
+        runs_dir=Path(os.environ.get("AUTOMATA_RUNS_DIR") or config.runs_dir),
+        oss_manifest=Path(args.manifest or config.oss_manifest),
+    )
+    grants = set(getattr(args, "global_grants", None) or [])
+    grants.update(getattr(args, "allow_boundary", None) or [])
+    grants.update(
+        v.strip()
+        for v in os.environ.get("AUTOMATA_ALLOW_BOUNDARIES", "").split(",")
+        if v.strip()
+    )
+    if (
+        getattr(args, "allow_byted", False)
+        or os.environ.get("AUTOMATA_ALLOW_BYTED") == "1"
+    ):
+        grants.add(LEGACY_BOUNDARY)
+    allowed = frozenset(
+        protocol.validate_identifier(b, "boundary") for b in grants if b != "all"
+    )
+    override = None
+    if getattr(args, "provider", None) is not None:
+        if not args.provider:
+            raise protocol.SchemaError("provider", "expected a provider path")
+        source = Path(args.provider)
+        label = source.parent.name
+        try:
+            protocol.validate_identifier(label, "provider.name")
+        except protocol.SchemaError:
+            label = "provider"
+        boundary = getattr(args, "provider_boundary", None)
+        override = protocol.ProviderRef(
+            label,
+            protocol.validate_identifier(
+                LEGACY_BOUNDARY if boundary is None else boundary, "boundary"
+            ),
+            source,
+        )
+    elif getattr(args, "provider_boundary", None) is not None:
+        raise protocol.SchemaError("provider", "provider boundary requires a provider")
+    runtime = Runtime(
+        config,
+        path,
+        allowed,
+        override,
+        args.manifest,
+        getattr(args, "supervised_worker", None),
+    )
+    if runtime.worker is not None:
+        runtime.require_worker(runtime.worker)
+    return runtime
 
 
 def _jj_exe() -> str:
@@ -182,236 +387,56 @@ def _run_jj(
     )
 
 
-def _allow_byted(args: argparse.Namespace) -> bool:
-    return (
-        bool(getattr(args, "allow_byted", False))
-        or os.environ.get("AUTOMATA_ALLOW_BYTED") == "1"
-    )
+def _load_known_boundaries(cfg: Runtime) -> dict[str, str]:
+    return {name: repo.boundary for name, repo in cfg.catalog.repos.items()}
 
 
-def _read_manifest_file(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _resolve_contained_path(root: Path, rel: str, label: str) -> Path:
-    if (
-        not isinstance(rel, str)
-        or not rel
-        or "\\" in rel
-        or "\0" in rel
-        or Path(rel).is_absolute()
-    ):
-        raise ValueError(f"invalid provider {label} path")
-    resolved_root = root.resolve()
-    candidate = (resolved_root / rel).resolve()
-    if not candidate.is_relative_to(resolved_root):
-        raise ValueError(f"provider {label} path escapes provider root")
-    return candidate
-
-
-def _load_provider_manifest(
-    manifest_path: Path, expected_name: str | None = None
-) -> dict[str, Any]:
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("schema") != "automata.provider/v1":
-        raise ValueError("invalid provider schema (expected automata.provider/v1)")
-    name = data.get("name")
-    boundary = data.get("boundary")
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("provider name must be a non-empty string")
-    if not isinstance(boundary, str) or not boundary.strip():
-        raise ValueError("provider boundary must be a non-empty string")
-    root = manifest_path.resolve().parent
-    manifest_file: Path | None = None
-    if data.get("manifest") is not None:
-        manifest_file = _resolve_contained_path(root, data["manifest"], "manifest")
-    profiles_dir: Path | None = None
-    if data.get("profiles_dir") is not None:
-        profiles_dir = _resolve_contained_path(
-            root, data["profiles_dir"], "profiles_dir"
-        )
-    workers = data.get("authorized_workers", [])
-    if not isinstance(workers, list) or not all(
-        isinstance(w, str) and w.strip() for w in workers
-    ):
-        raise ValueError("provider authorized_workers must be a list of strings")
-    raw_stores = data.get("blobstores", {})
-    if not isinstance(raw_stores, dict):
-        raise ValueError("provider blobstores must be an object")
-    blobstores: dict[str, dict[str, Any]] = {}
-    for store_name, spec in raw_stores.items():
-        if not isinstance(store_name, str) or not store_name.strip():
-            raise ValueError("invalid blobstore name")
-        if not isinstance(spec, dict):
-            raise ValueError(f"invalid blobstore entry: {store_name}")
-        cmd = spec.get("command")
-        if (
-            not isinstance(cmd, list)
-            or not cmd
-            or not all(isinstance(tok, str) and tok for tok in cmd)
-        ):
-            raise ValueError(f"invalid blobstore command: {store_name}")
-        resolved_cmd: list[str] = []
-        for tok in cmd:
-            if tok.startswith("./"):
-                resolved_cmd.append(
-                    str(
-                        _resolve_contained_path(
-                            root, tok[2:], f"blobstore:{store_name}"
-                        )
-                    )
-                )
-            else:
-                resolved_cmd.append(tok)
-        blobstores[store_name] = {"command": resolved_cmd, "cwd": root}
-    return {
-        "name": name.strip() or (expected_name or "unknown"),
-        "boundary": boundary.strip(),
-        "status": "loaded",
-        "loaded": True,
-        "root": root,
-        "manifest": manifest_file,
-        "profiles_dir": profiles_dir,
-        "authorized_workers": [w.strip() for w in workers],
-        "blobstores": blobstores,
-    }
-
-
-def _load_providers(cfg: dict[str, Any], allow_byted: bool) -> list[dict[str, Any]]:
-    """Load configured providers without ever opening/stat'ing restricted ones."""
-    results: list[dict[str, Any]] = []
-    for entry in cfg.get("providers") or []:
-        if not isinstance(entry, dict):
-            continue
-        pname = str(entry.get("name") or "unknown")
-        pboundary = str(entry.get("boundary") or "byted")
-        pmanifest = entry.get("provider_manifest")
-        if not pmanifest:
-            continue
-        if pboundary == "byted" and not allow_byted:
-            results.append(
-                {
-                    "name": pname,
-                    "boundary": pboundary,
-                    "status": "delegated",
-                    "loaded": False,
-                }
+def _require_boundary(cfg: Runtime, boundary: str) -> None:
+    protocol.validate_identifier(boundary, "boundary")
+    if boundary == "all":
+        if cfg.hidden or not (cfg.allowed - {"oss"}):
+            raise protocol.BoundaryDenied(
+                "boundary", "grant each restricted boundary explicitly"
             )
-            continue
-        results.append(
-            _load_provider_manifest(Path(str(pmanifest)), expected_name=pname)
+    elif not protocol.boundary_allowed(boundary, cfg.allowed):
+        raise protocol.BoundaryDenied(
+            "boundary", "an explicit boundary grant is required"
         )
-    return results
 
 
-def _load_manifest(
-    cfg: dict[str, Any], allow_byted: bool
-) -> tuple[Path, list[dict[str, Any]]]:
-    data = _read_manifest_file(cfg["oss_manifest"])
-    repos_root = Path(data.get("repos_root") or str(cfg["repos_root"]))
-    if cfg.get("repos_root") and not data.get("_explicit_root"):
-        repos_root = cfg["repos_root"]
-    if str(cfg["oss_manifest"]) != str(DEFAULT_OSS_MANIFEST) and data.get("repos_root"):
-        repos_root = Path(data["repos_root"])
-    repos: list[dict[str, Any]] = [
-        r for r in data.get("repos", []) if allow_byted or r.get("boundary") == "oss"
-    ]
-    if allow_byted:
-        by_name = {r["name"]: r for r in repos}
-        loaded_from_provider = False
-        for prov in _load_providers(cfg, True):
-            if prov.get("boundary") == "byted" and prov.get("manifest"):
-                mpath: Path = prov["manifest"]
-                if mpath.is_file():
-                    pdata = _read_manifest_file(mpath)
-                    for entry in pdata.get("repos", []):
-                        by_name[entry["name"]] = entry
-                    loaded_from_provider = True
-        if not loaded_from_provider:
-            byted_path_obj: Path | None = None
-            if data.get("byted_manifest"):
-                byted_path_obj = Path(data["byted_manifest"])
-            elif cfg.get("byted_manifest"):
-                byted_path_obj = cfg["byted_manifest"]
-            if byted_path_obj and byted_path_obj.is_file():
-                byted_data = _read_manifest_file(byted_path_obj)
-                for entry in byted_data.get("repos", []):
-                    by_name[entry["name"]] = entry
-        repos = list(by_name.values())
-    return repos_root, repos
-
-
-def _deny_byted(msg: str) -> int:
-    print(
-        json.dumps(
-            {
-                "schema": "automata.error/v1",
-                "error": "boundary_denied",
-                "message": msg,
-            }
-        ),
-        file=sys.stderr,
-    )
-    return 2
-
-
-def _check_boundary_guard(boundary: str, allow_byted: bool) -> int | None:
-    if boundary in ("byted", "all") and not allow_byted:
-        return _deny_byted(
-            "boundary='byted' or 'all' requires --allow-byted, AUTOMATA_ALLOW_BYTED=1, "
-            "or --via <authorized-worker> (paimodex, inkodex, dsrv, qwendo, mustang)."
+def _require_known(cfg: Runtime, names: list[str]) -> None:
+    for name in names:
+        protocol.validate_identifier(name, "repo.name")
+    known = _load_known_boundaries(cfg)
+    if any(n not in known for n in names) and cfg.hidden:
+        raise protocol.BoundaryDenied(
+            "repos", "repository may belong to a restricted inventory"
         )
-    return None
 
 
 def _select_repos(
-    cfg: dict[str, Any],
+    cfg: Runtime,
     boundary: str,
-    allow_byted: bool,
     group: str | None = None,
     names: list[str] | None = None,
-) -> tuple[Path | None, list[dict[str, Any]], int | None]:
-    err = _check_boundary_guard(boundary, allow_byted)
-    if err is not None:
-        return None, [], err
-
-    repos_root, all_repos = _load_manifest(cfg, allow_byted)
-    selected = (
-        all_repos
-        if boundary == "all"
-        else [r for r in all_repos if r.get("boundary") == boundary]
-    )
-    if group:
-        selected = [r for r in selected if r.get("group") == group]
+) -> tuple[Path, list[dict[str, Any]]]:
+    _require_boundary(cfg, boundary)
     if names:
-        wanted = set(names)
-        found = {r["name"] for r in selected}
-        missing = [n for n in names if n not in found]
-        if missing:
-            if not allow_byted and set(missing).difference(
-                r["name"] for r in all_repos
-            ):
-                return (
-                    None,
-                    [],
-                    _deny_byted(
-                        "Repository outside the OSS manifest. Check 'automata list' "
-                        "or use an authorized worker for private repositories."
-                    ),
-                )
-            print(
-                json.dumps(
-                    {
-                        "schema": "automata.error/v1",
-                        "error": "unknown_repos",
-                        "missing": missing,
-                    }
-                ),
-                file=sys.stderr,
-            )
-            return None, [], 1
-        selected = [r for r in selected if r["name"] in wanted]
-    return repos_root, selected, None
+        _require_known(cfg, names)
+    root = cfg.catalog.repos_root or cfg.config.repos_root
+    selected = [
+        asdict(repo)
+        for repo in cfg.catalog.repos.values()
+        if (boundary == "all" or repo.boundary == boundary)
+        and (not group or repo.group == group)
+        and (not names or repo.name in names)
+    ]
+    if names and set(names) != {r["name"] for r in selected}:
+        raise protocol.ConformanceError("repos", "unknown_repos")
+    for row in selected:
+        _checked_child(root, row["name"], "repo.name")
+        row["group"] = row["group"] or "-"
+    return root, selected
 
 
 def _transport_info(url: str) -> tuple[str, str]:
@@ -422,6 +447,22 @@ def _transport_info(url: str) -> tuple[str, str]:
         host = url.split("@", 1)[1].split(":", 1)[0]
         return "ssh", host
     return "unknown", "unknown"
+
+
+def _normalize_origin_url(url: str) -> str:
+    cleaned = url.strip().rstrip("/")
+    scheme, _ = _transport_info(cleaned)
+    if scheme == "file" or (
+        scheme == "unknown" and ":" not in cleaned.split("/", 1)[0]
+    ):
+        raw = urlsplit(cleaned).path if cleaned.startswith("file://") else cleaned
+        try:
+            return str(Path(raw).resolve())
+        except OSError:
+            return raw
+    if cleaned.endswith(".git"):
+        cleaned = cleaned[:-4]
+    return cleaned
 
 
 def _sanitize_text(text: str) -> tuple[str, list[str]]:
@@ -435,16 +476,15 @@ def _sanitize_text(text: str) -> tuple[str, list[str]]:
 
 
 def _sanitize_error(text: str, url: str = "") -> str:
-    out = [ln.strip() for ln in (text or "").strip().splitlines() if ln.strip()]
+    if url:
+        scheme, host = _transport_info(url)
+        text = text.replace(url, f"{scheme}://{host}/[redacted]")
+    sanitized, _ = _sanitize_text(text)
+    out = [ln.strip() for ln in sanitized.splitlines() if ln.strip()]
     err_lines = [
         ln for ln in out if ln.lower().startswith(("error:", "fatal:", "warning:"))
     ]
-    msg = (err_lines[-1] if err_lines else (out[-1] if out else "unknown error"))[:200]
-    if url:
-        scheme, host = _transport_info(url)
-        msg = msg.replace(url, f"{scheme}://{host}/[redacted]")
-    msg, _ = _sanitize_text(msg)
-    return msg
+    return (err_lines or out or ["unknown error"])[-1][:200]
 
 
 def _print_table(headers: list[str], rows: list[list[str]]) -> None:
@@ -508,7 +548,8 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
         "bookmark_state": "missing",
         "origin_scheme": "missing",
         "origin_host": "missing",
-        "ssh_ok_for_byted": boundary != "byted",
+        "origin_url_matches": False,
+        "ssh_ok_for_byted": boundary != LEGACY_BOUNDARY,
         "head": None,
         "remote_head": None,
     }
@@ -602,16 +643,29 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
                 checks["bookmark_state"] = "diverged"
         else:
             checks["bookmark_state"] = "unknown"
+        if checks["bookmark_state"] != "synced":
+            errors.append(f"{default_bm}@origin is {checks['bookmark_state']}")
 
+    expected_url = entry.get("url")
     rem = _run_jj(["git", "remote", "list"], repo=repo_dir, timeout=30)
     if rem.returncode == 0:
         for line in rem.stdout.splitlines():
             parts = line.split(None, 1)
             if len(parts) == 2 and parts[0] == "origin":
-                scheme, host = _transport_info(parts[1].strip())
+                actual_url = parts[1].strip()
+                scheme, host = _transport_info(actual_url)
                 checks["origin_scheme"] = scheme
                 checks["origin_host"] = host
-                if boundary == "byted":
+                if expected_url:
+                    matches = _normalize_origin_url(
+                        actual_url
+                    ) == _normalize_origin_url(str(expected_url))
+                    checks["origin_url_matches"] = matches
+                    if not matches:
+                        errors.append("origin url does not match manifest")
+                else:
+                    checks["origin_url_matches"] = True
+                if boundary == LEGACY_BOUNDARY:
                     checks["ssh_ok_for_byted"] = scheme == "ssh"
                     if scheme != "ssh":
                         errors.append(f"byted origin must use ssh (got {scheme})")
@@ -662,7 +716,7 @@ def _sync_one(
             "error": "missing url in manifest",
         }
     scheme, host = _transport_info(url)
-    if boundary == "byted" and scheme != "ssh":
+    if boundary == LEGACY_BOUNDARY and scheme != "ssh":
         return {
             "name": name,
             "group": group,
@@ -674,40 +728,65 @@ def _sync_one(
 
     if not repo_dir.exists():
         if entry.get("single_branch"):
-            gc = subprocess.run(
-                [
-                    "git",
-                    "clone",
-                    "--single-branch",
-                    "--branch",
-                    default_bm,
-                    url,
-                    str(repo_dir),
-                ],
-                cwd=str(repos_root),
-                env=_base_env(),
-                capture_output=True,
-                text=True,
-                timeout=600,
+            init = _run_jj(
+                ["git", "init", "--colocate", str(repo_dir)],
+                cwd=repos_root,
+                timeout=120,
             )
-            if gc.returncode != 0:
-                return {
-                    "name": name,
-                    "group": group,
-                    "boundary": boundary,
-                    "action": "clone_failed",
-                    "ok": False,
-                    "error": _sanitize_error(gc.stderr, url),
-                }
-            ji = _run_jj(["git", "init", "--colocate"], cwd=repo_dir, timeout=120)
-            if ji.returncode != 0:
+            if init.returncode != 0:
+                shutil.rmtree(repo_dir, ignore_errors=True)
                 return {
                     "name": name,
                     "group": group,
                     "boundary": boundary,
                     "action": "jj_init_failed",
                     "ok": False,
-                    "error": _sanitize_error(ji.stderr, url),
+                    "error": _sanitize_error(init.stderr, url),
+                }
+            add_rem = _run_jj(
+                ["git", "remote", "add", "origin", url],
+                repo=repo_dir,
+                timeout=60,
+            )
+            if add_rem.returncode != 0:
+                shutil.rmtree(repo_dir, ignore_errors=True)
+                return {
+                    "name": name,
+                    "group": group,
+                    "boundary": boundary,
+                    "action": "clone_failed",
+                    "ok": False,
+                    "error": _sanitize_error(add_rem.stderr, url),
+                }
+            fetch = _run_jj(
+                ["git", "fetch", "--remote", "origin", "--branch", default_bm],
+                repo=repo_dir,
+                timeout=600,
+            )
+            if fetch.returncode != 0:
+                shutil.rmtree(repo_dir, ignore_errors=True)
+                return {
+                    "name": name,
+                    "group": group,
+                    "boundary": boundary,
+                    "action": "clone_failed",
+                    "ok": False,
+                    "error": _sanitize_error(fetch.stderr, url),
+                }
+            checkout = _run_jj(
+                ["new", f"{default_bm}@origin"],
+                repo=repo_dir,
+                timeout=60,
+            )
+            if checkout.returncode != 0:
+                shutil.rmtree(repo_dir, ignore_errors=True)
+                return {
+                    "name": name,
+                    "group": group,
+                    "boundary": boundary,
+                    "action": "clone_failed",
+                    "ok": False,
+                    "error": _sanitize_error(checkout.stderr, url),
                 }
         else:
             clone = _run_jj(
@@ -738,9 +817,10 @@ def _sync_one(
                 "ok": False,
                 "error": "working copy not clean",
             }
-        fetch = _run_jj(
-            ["git", "fetch", "--remote", "origin"], repo=repo_dir, timeout=300
-        )
+        fetch_args = ["git", "fetch", "--remote", "origin"]
+        if entry.get("single_branch"):
+            fetch_args.extend(["--branch", default_bm])
+        fetch = _run_jj(fetch_args, repo=repo_dir, timeout=300)
         if fetch.returncode != 0:
             return {
                 "name": name,
@@ -845,7 +925,9 @@ def _append_ledger(runs_dir: Path, event: dict[str, Any]) -> None:
     runs_dir.mkdir(parents=True, exist_ok=True)
     ledger = runs_dir / "ledger.jsonl"
     line = json.dumps(event, sort_keys=True) + "\n"
-    fd = os.open(str(ledger), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    fd = os.open(
+        str(ledger), os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600
+    )
     with os.fdopen(fd, "a", encoding="utf-8") as fh:
         fh.write(line)
         fh.flush()
@@ -895,14 +977,16 @@ def _build_worker_cmd(
     pdx = shutil.which("pdx")
     if not pdx:
         return None, None, "pdx not found on PATH"
-    resolved_model = model
-    if not resolved_model:
-        for info in _discover_workers():
-            if info["worker"] == worker and info["status"] == "live":
-                resolved_model = info["model"]
-                break
-    if not resolved_model:
-        return None, None, f"worker '{worker}' is not live in pdx status"
+    resolved_model = next(
+        (
+            w["model"]
+            for w in _discover_workers()
+            if w["worker"] == worker and w["status"] == "live"
+        ),
+        None,
+    )
+    if not resolved_model or (model and model != resolved_model):
+        return None, None, "requested worker and model are not live together"
     cmd = [
         pdx,
         "exec",
@@ -930,7 +1014,7 @@ def _write_receipt_artifacts(run_dir: Path, receipt: dict[str, Any]) -> None:
 
 
 def _run_supervised_delegation(
-    cfg: dict[str, Any],
+    cfg: Runtime,
     worker: str,
     prompt: str,
     scope: str,
@@ -938,23 +1022,35 @@ def _run_supervised_delegation(
     model: str | None = None,
     verify_cmd: str | None = None,
     prompt_builder: Callable[[Path], str] | None = None,
+    accept_result: Callable[[Path, dict[str, Any]], None] | None = None,
+    grants: set[str] | None = None,
 ) -> dict[str, Any]:
-    runs_dir: Path = cfg["runs_dir"]
-    run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{worker}-{uuid.uuid4().hex[:6]}"
-    run_dir = runs_dir / run_id
-    run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    effective_prompt = prompt_builder(run_dir) if prompt_builder is not None else prompt
-    cmd, resolved_model, err = _build_worker_cmd(worker, effective_prompt, model=model)
-    if err is not None or cmd is None:
-        shutil.rmtree(run_dir, ignore_errors=True)
+    scope, scope_flags = _sanitize_text(scope)
+
+    def refusal(message: str) -> dict[str, Any]:
         return {
             "schema": "automata.delegation/v1",
             "ok": False,
             "verdict": "refused",
-            "worker": worker,
+            "worker": _sanitize_text(worker)[0],
             "scope": scope,
-            "error": err or "worker command unavailable",
+            "error": message,
         }
+
+    try:
+        cfg.require_worker(worker, grants=grants)
+    except protocol.BoundaryDenied as exc:
+        return refusal(exc.message)
+    runs_dir = cfg.config.runs_dir
+    run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{worker}-{uuid.uuid4().hex[:6]}"
+    run_dir = _checked_child(runs_dir, run_id, "run_id")
+    effective_prompt = prompt_builder(run_dir) if prompt_builder is not None else prompt
+    cmd, resolved_model, err = _build_worker_cmd(worker, effective_prompt, model=model)
+    if err is not None or cmd is None:
+        return refusal(err or "worker command unavailable")
+    run_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+    run_identity = run_dir.lstat()
+    resolved_model, model_flags = _sanitize_text(resolved_model or "default")
 
     started_at = _utc_now()
     prompt_sanitized, prompt_flags = _sanitize_text(effective_prompt)
@@ -988,56 +1084,65 @@ def _run_supervised_delegation(
     raw_out = ""
     raw_err = ""
     exit_code = -1
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=_base_env(),
-        start_new_session=True,
-    )
     try:
-        raw_out, raw_err = proc.communicate(timeout=timeout)
-        exit_code = proc.returncode
-    except subprocess.TimeoutExpired:
-        timed_out = True
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            env=_base_env(),
+            start_new_session=True,
+        )
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except OSError:
-            pass
-        try:
-            raw_out, raw_err = proc.communicate(timeout=5)
+            raw_out, raw_err = proc.communicate(timeout=timeout)
+            exit_code = proc.returncode
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except OSError:
-                pass
-            raw_out, raw_err = proc.communicate()
-        exit_code = 124
+            timed_out = True
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(proc.pid, sig)
+                except ProcessLookupError:
+                    pass
+                try:
+                    raw_out, raw_err = proc.communicate(timeout=5)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+            exit_code = 124
+    except OSError:
+        raw_err = "worker launch failed"
 
     duration_s = round(time.monotonic() - t0, 2)
+    if not os.path.samestat(run_identity, run_dir.lstat()):
+        raise protocol.ContainmentError("run_id", "run directory was replaced")
     _atomic_write(run_dir / "raw.out", raw_out, mode=0o600)
     _atomic_write(run_dir / "raw.err", raw_err, mode=0o600)
 
-    final_raw = _extract_final_output(raw_out)
-    sanitized_summary, leak_flags = _sanitize_text(final_raw)
-
+    sanitized, leak_flags = _sanitize_text(raw_out)
+    sanitized_summary = _extract_final_output(sanitized)
+    leak_flags.extend(scope_flags + model_flags)
     verify_exit: int | None = None
     verify_output = ""
     if verify_cmd and not timed_out and exit_code == 0:
-        vp = subprocess.run(
-            verify_cmd,
-            shell=True,
-            capture_output=True,
-            text=True,
-            timeout=120,
-            env=_base_env(),
-        )
-        verify_exit = vp.returncode
-        verify_output, vflags = _sanitize_text(
-            (vp.stdout + "\n" + vp.stderr).strip()[:1000]
-        )
-        leak_flags.extend(f for f in vflags if f not in leak_flags)
+        try:
+            vp = subprocess.run(
+                verify_cmd,
+                shell=True,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=120,
+                env=_base_env(),
+            )
+            verify_exit = vp.returncode
+            sanitized, vflags = _sanitize_text((vp.stdout + "\n" + vp.stderr).strip())
+            verify_output = sanitized[:1000]
+            leak_flags.extend(vflags)
+        except (subprocess.TimeoutExpired, OSError):
+            verify_exit = 124
+            verify_output = "verifier did not complete"
 
     if timed_out:
         verdict = "timeout"
@@ -1068,6 +1173,22 @@ def _run_supervised_delegation(
         "run_dir": str(run_dir),
         "sanitized_summary": sanitized_summary,
     }
+    if accept_result is not None:
+        try:
+            accept_result(run_dir, receipt)
+        except (OSError, ValueError, RecursionError):
+            receipt["error"] = "invalid delegated result"
+            receipt["sanitized_summary"] = "Rejected worker response"
+        if receipt.get("error"):
+            # Do not retain an unverified handoff. Unlinking never follows a final symlink.
+            try:
+                (run_dir / "delegated_result.json").unlink(missing_ok=True)
+            except OSError:
+                pass
+        if receipt.get("error") or receipt.get("inner_exit_code") != 0:
+            if verdict == "ok":
+                verdict = "failed"
+            receipt.update(ok=False, verdict=verdict)
     _write_receipt_artifacts(run_dir, receipt)
     run_meta["status"] = verdict
     run_meta["finished_at"] = finished_at
@@ -1082,6 +1203,7 @@ def _run_supervised_delegation(
             "scope": scope,
             "verdict": verdict,
             "exit_code": exit_code,
+            "inner_exit_code": receipt.get("inner_exit_code"),
             "duration_s": duration_s,
             "leak_flags": receipt["leak_flags"],
             "at": finished_at,
@@ -1090,67 +1212,345 @@ def _run_supervised_delegation(
     return receipt
 
 
-def _extract_json_object(text: str) -> dict[str, Any] | None:
-    """Parse a JSON object directly or from inside a markdown code fence."""
-    stripped = text.strip()
-    try:
-        obj = json.loads(stripped)
-        if isinstance(obj, dict):
-            return obj
-    except ValueError:
-        pass
-    fenced = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", stripped, flags=re.DOTALL)
-    for block in reversed(fenced):
-        try:
-            obj = json.loads(block)
-            if isinstance(obj, dict):
-                return obj
-        except ValueError:
+_RESULT_LIMIT = 16 * 1024 * 1024
+_PROVIDERS = "automata.providers/v1"
+_VERIFICATION = "automata.provider-verification/v1"
+
+
+def _require(condition: object) -> None:
+    if not condition:
+        raise ValueError("invalid worker response")
+
+
+def _read_handoff(run_dir: Path, receipt: dict[str, Any]) -> dict[str, Any]:
+    path = run_dir / "delegated_result.json"
+    fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        _require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= _RESULT_LIMIT)
+        raw = stream.read(info.st_size + 1)
+        _require(len(raw) == info.st_size == os.fstat(fd).st_size)
+    flags = set(receipt["leak_flags"])
+
+    def sanitize(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {sanitize(k): sanitize(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [sanitize(item) for item in value]
+        if isinstance(value, str):
+            cleaned, found = _sanitize_text(value)
+            flags.update(found)
+            return cleaned
+        return value
+
+    data = sanitize(json.loads(raw.decode("utf-8")))
+    receipt["leak_flags"] = sorted(flags)
+    _require(isinstance(data, dict))
+    return data
+
+
+def _strings(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(s, str) for s in value)
+
+
+def _project(row: dict[str, Any], *fields: str) -> dict[str, Any]:
+    return {key: row[key] for key in fields if key in row}
+
+
+def _repo_result(row: dict[str, Any], subcmd: str) -> dict[str, Any]:
+    common = ("name", "boundary", "group", "ok")
+    _require(type(row.get("ok")) is bool)
+    _require("group" not in row or isinstance(row["group"], str))
+    if subcmd == "exec":
+        _require(
+            type(row.get("exit_code")) is int and row["ok"] == (row["exit_code"] == 0)
+        )
+        _require(
+            isinstance(row.get("stdout"), str) and isinstance(row.get("stderr"), str)
+        )
+        return _project(row, *common, "exit_code", "stdout", "stderr")
+    _require(isinstance(row.get("group"), str) and _strings(row.get("errors", [])))
+    if subcmd in ("audit", "status"):
+        checks = row.get("checks")
+        if not isinstance(checks, dict):
+            raise ValueError("missing checks")
+        _require(
+            type(checks.get("colocated")) is bool
+            and type(checks.get("jj_clean")) is bool
+            and isinstance(checks.get("bookmark_state"), str)
+            and "head" in checks
+            and (checks["head"] is None or isinstance(checks["head"], str))
+        )
+        _require(isinstance(row.get("default_bookmark", ""), str))
+        result = _project(row, *common, "default_bookmark", "errors")
+        flags = (
+            "exists",
+            "jj_dir",
+            "git_dir",
+            "git_is_file",
+            "colocated",
+            "jj_clean",
+            "bookmark_tracked",
+            f"ssh_ok_for_{LEGACY_BOUNDARY}",
+        )
+        text_fields = ("bookmark_state", "origin_scheme", "origin_host")
+        _require(all(type(checks[key]) is bool for key in flags if key in checks))
+        _require(
+            all(isinstance(checks[key], str) for key in text_fields if key in checks)
+        )
+        _require(type(checks.get("linked_worktrees", 0)) is int)
+        _require(
+            checks.get("remote_head") is None or isinstance(checks["remote_head"], str)
+        )
+        result["checks"] = _project(
+            checks, *flags, *text_fields, "linked_worktrees", "head", "remote_head"
+        )
+        return result
+    _require(
+        isinstance(row.get("action"), str) and isinstance(row.get("error", ""), str)
+    )
+    details = ("head", "bookmark_state", "origin_scheme", "origin_host")
+    for key in details:
+        _require(row.get(key) is None or isinstance(row[key], str))
+    return _project(row, *common, "action", "error", "errors", *details)
+
+
+def _validate_provider_rows(
+    rows: list[dict[str, Any]],
+    cfg: Runtime,
+    worker: str,
+    verify: bool,
+    name: str | None,
+    probe: str | None,
+) -> bool:
+    expected = {
+        (r.name, r.boundary) for r in cfg.config.providers if not name or r.name == name
+    }
+    actual = {(row["name"], row.get("boundary")) for row in rows}
+    _require(expected <= actual)
+    if name:
+        _require(len(rows) == 1 and rows[0]["name"] == name)
+    if actual != expected:
+        if cfg.override is None or len(actual - expected) != 1:
+            raise ValueError("unexpected provider")
+        _require(next(iter(actual - expected))[1] == cfg.override.boundary)
+    elif cfg.override and not name:
+        _require(any(b == cfg.override.boundary for _, b in actual))
+    passed = True
+    probed = 0
+    for index, row in enumerate(rows):
+        _require(row.get("boundary") != "all")
+        loaded = None
+        if protocol.boundary_allowed(row["boundary"], cfg.allowed):
+            loaded = cfg.catalog.providers.get(row["name"])
+            _require(loaded is not None and loaded.boundary == row["boundary"])
+        if not verify:
+            _require(row.get("status") == "loaded")
+            _require(
+                type(row.get("manifest_count")) is int and row["manifest_count"] >= 0
+            )
+            for key in ("profiles", "blobstores", "authorized_workers"):
+                _require(_strings(row.get(key)))
+                for identifier in row[key]:
+                    protocol.validate_identifier(identifier)
+            _require(
+                not row["authorized_workers"] or worker in row["authorized_workers"]
+            )
+            rows[index] = _project(
+                row,
+                "name",
+                "boundary",
+                "status",
+                "manifest_count",
+                "profiles",
+                "blobstores",
+                "authorized_workers",
+            )
             continue
-    start = stripped.find("{")
-    end = stripped.rfind("}")
-    if start != -1 and end > start:
-        try:
-            obj = json.loads(stripped[start : end + 1])
-            if isinstance(obj, dict):
-                return obj
-        except ValueError:
-            return None
-    return None
+        checks = row.get("checks")
+        if not isinstance(checks, list) or not checks:
+            raise ValueError("missing checks")
+        statuses = {}
+        for check in checks:
+            _require(isinstance(check, dict) and isinstance(check.get("name"), str))
+            _require(check["name"] and check["name"] not in statuses)
+            for key in ("code", "detail"):
+                _require(key not in check or isinstance(check[key], str))
+            _require(check.get("status") in ("pass", "fail", "skipped"))
+            statuses[check["name"]] = check["status"]
+        required = {"provider", "manifest", "collisions", "profiles", "worker"}
+        _require(required <= statuses.keys())
+        adapters = {key for key in statuses if key.startswith("adapter.")}
+        for adapter in adapters:
+            protocol.validate_identifier(
+                adapter.removeprefix("adapter."), "blobstore.name"
+            )
+        _require(adapters or "adapter" in statuses)
+        if loaded is not None:
+            _require(adapters == {f"adapter.{key}" for key in loaded.spec.blobstores})
+        success = "fail" not in statuses.values()
+        _require(row.get("status") == ("verified" if success else "failed"))
+        if success:
+            _require(
+                all(
+                    statuses[k] == "pass"
+                    for k in ("provider", "collisions", "worker", *adapters)
+                )
+            )
+        if statuses.get("blobstore_probe") == "pass":
+            _require(probe is not None and statuses.get(f"adapter.{probe}") == "pass")
+            probed += 1
+        rows[index] = _project(row, "name", "boundary", "status")
+        rows[index]["checks"] = [
+            _project(check, "name", "status", "code", "detail") for check in checks
+        ]
+        passed &= success
+    if verify and passed:
+        _require(probed == int(probe is not None))
+    return passed
+
+
+def _validate_response(
+    data: dict[str, Any],
+    *,
+    cfg: Runtime,
+    worker: str,
+    subcmd: str,
+    schema: str,
+    boundary: str,
+    group: str | None,
+    names: list[str] | None,
+    provider_name: str | None,
+    probe: str | None,
+    inner: int,
+) -> None:
+    _require(data.get("schema") == schema)
+    _require(data.get("worker") == worker)
+    _require("delegated_via" not in data or data["delegated_via"] == worker)
+    providers = subcmd == "providers"
+    field = {"providers": "providers", "doctor": "checks"}.get(subcmd, "results")
+    rows = data.get(field)
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("missing rows")
+    _require(type(data.get("count")) is int and data["count"] == len(rows))
+    if subcmd == "doctor":
+        _require(data.get("boundary") == boundary)
+        for index, row in enumerate(rows):
+            _require(
+                isinstance(row, dict)
+                and isinstance(row.get("check"), str)
+                and type(row.get("ok")) is bool
+                and isinstance(row.get("detail"), str)
+            )
+            rows[index] = _project(row, "check", "ok", "detail")
+        passed = all(row["ok"] for row in rows)
+    else:
+        seen = set()
+        for index, row in enumerate(rows):
+            _require(isinstance(row, dict))
+            _require("worker" not in row or row["worker"] == worker)
+            name = protocol.validate_identifier(row.get("name"))
+            _require(name not in seen)
+            seen.add(name)
+            protocol.validate_identifier(row.get("boundary"), "boundary")
+            if not providers:
+                if boundary == "all":
+                    _require(row["boundary"] in _restricted_boundaries(cfg) | {"oss"})
+                else:
+                    _require(row["boundary"] == boundary)
+                known = cfg.catalog.repos.get(name)
+                if known:
+                    _require(known.boundary == row["boundary"])
+                    _require(not group or known.group == group)
+                elif protocol.boundary_allowed(row["boundary"], cfg.allowed):
+                    raise ValueError("worker returned an unknown repository")
+                _require(not group or row.get("group") == group)
+                rows[index] = _repo_result(row, subcmd)
+        if providers:
+            if "boundary" in data:
+                _require(all(r["boundary"] == data["boundary"] for r in rows))
+            passed = _validate_provider_rows(
+                rows, cfg, worker, schema == _VERIFICATION, provider_name, probe
+            )
+        else:
+            _require(data.get("boundary") == boundary)
+            if names:
+                _require(seen == set(names))
+            else:
+                expected = {
+                    r.name
+                    for r in cfg.catalog.repos.values()
+                    if boundary in ("all", r.boundary)
+                    and (not group or r.group == group)
+                }
+                _require(expected <= seen)
+            passed = all(row["ok"] for row in rows)
+    if schema != _PROVIDERS or "ok" in data:
+        _require(data.get("ok") is passed)
+    _require(inner == (0 if passed else 1))
 
 
 def _delegate_byted_subcommand(
-    cfg: dict[str, Any],
+    cfg: Runtime,
     worker: str,
     subcmd: str,
-    group: str | None,
-    names: list[str] | None,
-    jobs: int,
+    schema: str,
+    boundary: str,
+    group: str | None = None,
+    names: list[str] | None = None,
+    jobs: int = 6,
     extra_args: list[str] | None = None,
+    provider_name: str | None = None,
+    probe: str | None = None,
     timeout: int = 600,
-    include_boundary: bool = True,
 ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    cli_path = str(Path(__file__).resolve())
-    cmd_parts = [
-        cli_path,
-        "--config",
-        str(cfg["config_path"]),
-        subcmd,
-    ]
-    if include_boundary:
-        cmd_parts.extend(["--boundary", "byted"])
-    cmd_parts.extend(["--allow-byted", "--json"])
-    if subcmd in ("status", "audit", "sync", "update", "exec"):
+    cmd_parts = [sys.executable, str(Path(__file__).resolve())]
+    if cfg.config_path is not None:
+        cmd_parts.extend(["--config", str(cfg.config_path.absolute())])
+    cmd_parts.extend(["--supervised-worker", worker])
+    if cfg.manifest_override:
+        cmd_parts.extend(["--manifest", str(Path(cfg.manifest_override).absolute())])
+    if cfg.override:
+        cmd_parts.extend(
+            [
+                "--provider",
+                str(cfg.override.provider_manifest.absolute()),
+                "--provider-boundary",
+                cfg.override.boundary,
+            ]
+        )
+    cmd_parts.extend([subcmd, "--json"])
+    grants = set(cfg.allowed)
+    if subcmd == "providers":
+        grants.update(
+            ref.boundary
+            for ref in cfg.refs
+            if not provider_name or ref.name == provider_name or ref is cfg.override
+        )
+        if schema == _VERIFICATION:
+            cmd_parts.append("--verify")
+        if provider_name:
+            cmd_parts.extend(["--name", provider_name])
+        if probe:
+            cmd_parts.extend(["--probe-blobstore", probe])
+    else:
+        cmd_parts.extend(["--boundary", boundary])
+        if boundary == "all":
+            grants.update(_restricted_boundaries(cfg) or {LEGACY_BOUNDARY})
+        else:
+            grants.add(boundary)
+    for grant in sorted(grants - {"oss", "all"}):
+        cmd_parts.extend(["--allow-boundary", grant])
+    if subcmd not in ("providers", "doctor"):
         cmd_parts.extend(["-j", str(jobs)])
     if group:
-        cmd_parts.extend(["--group", group])
-    if names:
-        cmd_parts.extend(names)
-    if extra_args:
-        cmd_parts.extend(extra_args)
+        cmd_parts.append(f"--group={group}")
+    for name in names or ():
+        cmd_parts.append(protocol.validate_identifier(name, "repo.name"))
+    cmd_parts.extend(extra_args or [])
     shell_cmd = " ".join(sh_quote(p) for p in cmd_parts)
 
-    def _build_prompt(run_dir: Path) -> str:
+    def build_prompt(run_dir: Path) -> str:
         result_path = run_dir / "delegated_result.json"
         wrapped = (
             f"{shell_cmd} > {sh_quote(str(result_path))}; "
@@ -1162,41 +1562,72 @@ def _delegate_byted_subcommand(
             f"no extra commentary, no private URLs, no secrets):\n\n{wrapped}\n"
         )
 
+    accepted = None
+
+    def accept(run_dir: Path, receipt: dict[str, Any]) -> None:
+        nonlocal accepted
+        summary = json.loads(receipt["sanitized_summary"])
+        _require(isinstance(summary, dict) and set(summary) == {"exit_code"})
+        inner = summary["exit_code"]
+        _require(type(inner) is int)
+        receipt["inner_exit_code"] = inner
+        if not receipt["ok"] or inner not in (0, 1):
+            receipt["error"] = (
+                "worker process failed" if not receipt["ok"] else "inner command failed"
+            )
+            return
+        data = _read_handoff(run_dir, receipt)
+        _validate_response(
+            data,
+            cfg=cfg,
+            worker=worker,
+            subcmd=subcmd,
+            schema=schema,
+            boundary=boundary,
+            group=group,
+            names=names,
+            provider_name=provider_name,
+            probe=probe,
+            inner=inner,
+        )
+        _atomic_write(
+            run_dir / "delegated_result.json", json.dumps(data, allow_nan=False) + "\n"
+        )
+        accepted = data
+
     receipt = _run_supervised_delegation(
         cfg=cfg,
         worker=worker,
         prompt="",
-        scope=f"automata:{subcmd}:byted",
+        scope=f"automata:{subcmd}:{boundary}",
         timeout=timeout,
-        prompt_builder=_build_prompt,
+        prompt_builder=build_prompt,
+        accept_result=accept,
+        grants=grants,
     )
-    if not receipt.get("ok"):
-        return None, receipt
-    run_dir_str = receipt.get("run_dir")
-    if run_dir_str:
-        run_dir = Path(run_dir_str)
-        result_path = run_dir / "delegated_result.json"
-        if result_path.is_file():
-            raw_text = result_path.read_text(encoding="utf-8")
-            sanitized_text, file_flags = _sanitize_text(raw_text)
-            if file_flags:
-                merged_flags = sorted(
-                    set(receipt.get("leak_flags") or []).union(file_flags)
-                )
-                receipt["leak_flags"] = merged_flags
-                _atomic_write(result_path, sanitized_text, mode=0o600)
-                _write_receipt_artifacts(run_dir, receipt)
-            else:
-                os.chmod(result_path, 0o600)
-            try:
-                obj = json.loads(sanitized_text)
-            except ValueError:
-                return None, receipt
-            if isinstance(obj, dict):
-                return obj, receipt
-            return None, receipt
-    parsed = _extract_json_object(receipt.get("sanitized_summary", ""))
-    return parsed, receipt
+    return accepted, receipt
+
+
+def _delegation_error(receipt: dict[str, Any]) -> int:
+    print(
+        json.dumps(
+            {
+                "schema": "automata.error/v1",
+                "error": "delegation_failed",
+                "worker": receipt["worker"],
+                "supervision_run_id": receipt.get("run_id"),
+                "verdict": receipt["verdict"],
+                "detail": receipt.get("error", "worker failed"),
+            },
+            indent=2,
+        ),
+        file=sys.stderr,
+    )
+    if receipt["verdict"] == "refused":
+        return 2
+    if receipt.get("exit_code") != 0 or receipt.get("timed_out"):
+        return 1
+    return 2 if receipt.get("inner_exit_code") == 2 else 1
 
 
 def sh_quote(arg: str) -> str:
@@ -1260,12 +1691,7 @@ def _print_sync_table(results: list[dict[str, Any]]) -> None:
 
 def cmd_list(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    repos_root, selected, err = _select_repos(
-        cfg, args.boundary, _allow_byted(args), args.group, args.repos
-    )
-    if err is not None:
-        return err
-    assert repos_root is not None
+    repos_root, selected = _select_repos(cfg, args.boundary, args.group, args.repos)
     rows = []
     out = []
     for r in selected:
@@ -1307,257 +1733,105 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 def _handle_delegated_collection(
     args: argparse.Namespace,
-    cfg: dict[str, Any],
-    subcmd: str,
+    cfg: Runtime,
     schema: str,
-    local_results: list[dict[str, Any]],
-    extra_args: list[str] | None = None,
+    boundary: str,
+    names: list[str] | None,
+    command: list[str],
 ) -> tuple[list[dict[str, Any]], str | None, int | None]:
-    via = getattr(args, "via", None)
-    if not via:
-        return local_results, None, None
-    byted_data, receipt = _delegate_byted_subcommand(
-        cfg=cfg,
-        worker=via,
-        subcmd=subcmd,
-        group=getattr(args, "group", None),
-        names=getattr(args, "repos", None),
-        jobs=getattr(args, "jobs", 6),
-        extra_args=extra_args,
+    data, receipt = _delegate_byted_subcommand(
+        cfg,
+        args.via,
+        args.command,
+        schema,
+        boundary,
+        args.group,
+        names,
+        args.jobs,
+        extra_args=["--", *command] if command else None,
     )
-    run_id = receipt.get("run_id")
-    if byted_data is None or (
-        subcmd in ("status", "audit", "sync", "update", "exec")
-        and byted_data.get("count", 0) == 0
-    ):
-        print(
-            json.dumps(
-                {
-                    "schema": "automata.error/v1",
-                    "error": "delegation_failed",
-                    "worker": via,
-                    "supervision_run_id": run_id,
-                    "verdict": receipt.get("verdict"),
-                    "detail": (
-                        "delegated worker returned 0 byted repos"
-                        if byted_data is not None
-                        else receipt.get("error")
-                        or receipt.get("sanitized_summary", "")[:240]
-                    ),
-                },
-                indent=2,
-            ),
-            file=sys.stderr,
-        )
-        return local_results, run_id, 1
-    byted_results = list(byted_data.get("results", []))
-    return local_results + byted_results, run_id, None
+    if data is None:
+        return [], None, _delegation_error(receipt)
+    return data["results"], receipt["run_id"], None
 
 
-def cmd_status(args: argparse.Namespace) -> int:
+def _restricted_boundaries(cfg: Runtime) -> set[str]:
+    return ({r.boundary for r in cfg.refs} | set(cfg.inventory[1])) - {"oss"}
+
+
+def _cmd_collection(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    via = getattr(args, "via", None)
-    allow = _allow_byted(args)
-    if via and args.boundary in ("byted", "all") and not allow:
-        local_results: list[dict[str, Any]] = []
-        repos_root = cfg["repos_root"]
-        if args.boundary == "all":
-            repos_root, oss_sel, err = _select_repos(
-                cfg, "oss", False, args.group, args.repos
-            )
-            if err is not None:
-                return err
-            assert repos_root is not None
-            oss_root = repos_root
-            local_results = _parallel_map(
-                lambda e: _audit_one(e, oss_root), oss_sel, args.jobs
-            )
-        results, run_id, derr = _handle_delegated_collection(
-            args, cfg, "status", "automata.status/v1", local_results
+    subcmd = args.command
+    schema = f"automata.{subcmd}/v1"
+    command = getattr(args, "cmd", [])
+    if subcmd == "exec" and not command:
+        print("missing command after --", file=sys.stderr)
+        return 2
+    boundary = protocol.validate_identifier(args.boundary, "boundary")
+    names = [protocol.validate_identifier(n, "repo.name") for n in args.repos]
+    root = cfg.config.repos_root
+    results: list[dict[str, Any]] = []
+    metadata: dict[str, Any] = {}
+    via = args.via if boundary != "oss" else None
+    local = not via or boundary == "all"
+    remote = boundary
+    local_names = names
+    if via:
+        cfg.require_worker(via)
+        if boundary == "all":
+            restricted = _restricted_boundaries(cfg) or {LEGACY_BOUNDARY}
+            if len(restricted) == 1:
+                remote = next(iter(restricted))
+                public = {
+                    r.name for r in cfg.catalog.repos.values() if r.boundary == "oss"
+                }
+                local_names = [n for n in names if n in public]
+                names = [n for n in names if n not in public]
+                if args.repos:
+                    local = bool(local_names)
+                    if not names:
+                        via = None
+            else:
+                local = False
+    if local:
+        root, selected = _select_repos(
+            cfg, "oss" if args.via else boundary, args.group, local_names
         )
-        if derr is not None:
-            return derr
-        ok = len(results) > 0 and all(r["ok"] for r in results)
-        if args.json:
-            print(
-                json.dumps(
-                    {
-                        "schema": "automata.status/v1",
-                        "boundary": args.boundary,
-                        "repos_root": str(repos_root),
-                        "supervision_run_id": run_id,
-                        "delegated_via": via,
-                        "ok": ok,
-                        "count": len(results),
-                        "results": results,
-                    },
-                    indent=2,
-                )
-            )
-        else:
-            _print_status_table(results)
-            print(f"supervised via {via} (run {run_id})")
-        return 0 if ok else 1
+        if subcmd in ("sync", "update") and selected:
+            root.mkdir(parents=True, exist_ok=True)
 
-    repos_root, selected, err = _select_repos(
-        cfg, args.boundary, allow, args.group, args.repos
-    )
-    if err is not None:
-        return err
-    assert repos_root is not None
-    results = _parallel_map(lambda e: _audit_one(e, repos_root), selected, args.jobs)
-    ok = len(results) > 0 and all(r["ok"] for r in results)
-    if args.json:
-        print(
-            json.dumps(
-                {
-                    "schema": "automata.status/v1",
-                    "boundary": args.boundary,
-                    "repos_root": str(repos_root),
-                    "ok": ok,
-                    "count": len(results),
-                    "results": results,
-                },
-                indent=2,
-            )
+        def run(entry: dict[str, Any]) -> dict[str, Any]:
+            if subcmd == "exec":
+                row = _exec_one(entry, root, command)
+                if cfg.worker:
+                    row.update(boundary=entry["boundary"], group=entry["group"])
+                return row
+            if subcmd in ("sync", "update"):
+                return _sync_one(entry, root, advance=subcmd == "update")
+            return _audit_one(entry, root)
+
+        results = _parallel_map(run, selected, args.jobs)
+    if via:
+        delegated, run_id, error = _handle_delegated_collection(
+            args, cfg, schema, remote, names, command
         )
-    else:
-        _print_status_table(results)
-    return 0 if ok else 1
-
-
-def cmd_audit(args: argparse.Namespace) -> int:
-    cfg = _load_runtime_config(args)
-    via = getattr(args, "via", None)
-    allow = _allow_byted(args)
-    if via and args.boundary in ("byted", "all") and not allow:
-        local_results: list[dict[str, Any]] = []
-        repos_root = cfg["repos_root"]
-        if args.boundary == "all":
-            repos_root, oss_sel, err = _select_repos(
-                cfg, "oss", False, args.group, args.repos
-            )
-            if err is not None:
-                return err
-            assert repos_root is not None
-            oss_root = repos_root
-            local_results = _parallel_map(
-                lambda e: _audit_one(e, oss_root), oss_sel, args.jobs
-            )
-        results, run_id, derr = _handle_delegated_collection(
-            args, cfg, "audit", "automata.audit/v1", local_results
-        )
-        if derr is not None:
-            return derr
-        ok = len(results) > 0 and all(r["ok"] for r in results)
-        print(
-            json.dumps(
-                {
-                    "schema": "automata.audit/v1",
-                    "boundary": args.boundary,
-                    "repos_root": str(repos_root),
-                    "supervision_run_id": run_id,
-                    "delegated_via": via,
-                    "ok": ok,
-                    "count": len(results),
-                    "results": results,
-                },
-                indent=2,
-            )
-        )
-        return 0 if ok else 1
-
-    repos_root, selected, err = _select_repos(
-        cfg, args.boundary, allow, args.group, args.repos
-    )
-    if err is not None:
-        return err
-    assert repos_root is not None
-    results = _parallel_map(lambda e: _audit_one(e, repos_root), selected, args.jobs)
-    ok = len(results) > 0 and all(r["ok"] for r in results)
-    print(
-        json.dumps(
-            {
-                "schema": "automata.audit/v1",
-                "boundary": args.boundary,
-                "repos_root": str(repos_root),
-                "ok": ok,
-                "count": len(results),
-                "results": results,
-            },
-            indent=2,
-        )
-    )
-    return 0 if ok else 1
-
-
-def _cmd_sync_or_update(args: argparse.Namespace, advance: bool) -> int:
-    cfg = _load_runtime_config(args)
-    via = getattr(args, "via", None)
-    allow = _allow_byted(args)
-    subcmd = "update" if advance else "sync"
-    schema = "automata.update/v1" if advance else "automata.sync/v1"
-
-    if via and args.boundary in ("byted", "all") and not allow:
-        local_results: list[dict[str, Any]] = []
-        repos_root = cfg["repos_root"]
-        if args.boundary == "all":
-            repos_root, oss_sel, err = _select_repos(
-                cfg, "oss", False, args.group, args.repos
-            )
-            if err is not None:
-                return err
-            assert repos_root is not None
-            oss_root = repos_root
-            oss_root.mkdir(parents=True, exist_ok=True)
-            local_results = _parallel_map(
-                lambda e: _sync_one(e, oss_root, advance=advance), oss_sel, args.jobs
-            )
-        results, run_id, derr = _handle_delegated_collection(
-            args, cfg, subcmd, schema, local_results
-        )
-        if derr is not None:
-            return derr
-        ok = all(r["ok"] for r in results)
-        if args.json:
-            print(
-                json.dumps(
-                    {
-                        "schema": schema,
-                        "boundary": args.boundary,
-                        "repos_root": str(repos_root),
-                        "supervision_run_id": run_id,
-                        "delegated_via": via,
-                        "ok": ok,
-                        "count": len(results),
-                        "results": results,
-                    },
-                    indent=2,
-                )
-            )
-        else:
-            _print_sync_table(results)
-            print(f"supervised via {via} (run {run_id})")
-        return 0 if ok else 1
-
-    repos_root, selected, err = _select_repos(
-        cfg, args.boundary, allow, args.group, args.repos
-    )
-    if err is not None:
-        return err
-    assert repos_root is not None
-    repos_root.mkdir(parents=True, exist_ok=True)
-    results = _parallel_map(
-        lambda e: _sync_one(e, repos_root, advance=advance), selected, args.jobs
-    )
-    ok = all(r["ok"] for r in results)
-    if args.json:
+        if error is not None:
+            return error
+        results.extend(delegated)
+        metadata.update(supervision_run_id=run_id, delegated_via=via)
+    ok = bool(results) and all(r["ok"] for r in results)
+    if args.json or subcmd == "audit":
+        if cfg.worker:
+            metadata["worker"] = cfg.worker
+        if subcmd != "exec":
+            metadata.update(boundary=boundary, repos_root=str(root))
+        elif cfg.worker:
+            metadata.update(boundary=boundary)
         print(
             json.dumps(
                 {
                     "schema": schema,
-                    "boundary": args.boundary,
-                    "repos_root": str(repos_root),
+                    **metadata,
                     "ok": ok,
                     "count": len(results),
                     "results": results,
@@ -1566,7 +1840,20 @@ def _cmd_sync_or_update(args: argparse.Namespace, advance: bool) -> int:
             )
         )
     else:
-        _print_sync_table(results)
+        if subcmd == "status":
+            _print_status_table(results)
+        elif subcmd in ("sync", "update"):
+            _print_sync_table(results)
+        else:
+            for row in results:
+                tag = "OK" if row["ok"] else f"EXIT {row['exit_code']}"
+                print(f"=== {row['name']} [{tag}] ===")
+                if row["stdout"]:
+                    print(row["stdout"])
+                if row["stderr"]:
+                    print(row["stderr"], file=sys.stderr)
+        if via:
+            print(f"supervised via {via} (run {metadata['supervision_run_id']})")
     return 0 if ok else 1
 
 
@@ -1601,12 +1888,16 @@ def _parse_simple_toml_values(path: Path) -> dict[str, dict[str, Any]]:
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    allow_byted = _allow_byted(args)
-    via = getattr(args, "via", None)
+    via = args.via
+    if via and args.boundary != "oss":
+        protocol.validate_identifier(args.boundary, "boundary")
+        cfg.require_worker(via)
+    else:
+        _require_boundary(cfg, args.boundary)
     checks: list[dict[str, Any]] = []
 
     def add(name: str, ok: bool, detail: str) -> None:
-        checks.append({"check": name, "ok": ok, "detail": detail})
+        checks.append({"check": name, "ok": ok, "detail": _sanitize_text(detail)[0]})
 
     try:
         jj = _jj_exe()
@@ -1657,36 +1948,29 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     else:
         add("gh_auth", False, "gh not on PATH")
 
-    if allow_byted or args.boundary in ("byted", "all"):
-        if via and not allow_byted:
-            byted_doc, receipt = _delegate_byted_subcommand(
-                cfg=cfg,
-                worker=via,
-                subcmd="doctor",
-                group=None,
-                names=None,
-                jobs=1,
-            )
-            add(
-                "byted_doctor_delegated",
-                bool(byted_doc and byted_doc.get("ok")),
-                f"via={via} run={receipt.get('run_id')}",
-            )
-        else:
-            kl = subprocess.run(
-                ["/usr/bin/klist", "-s"], capture_output=True, text=True, timeout=10
-            )
-            add(
-                "kerberos_tgt",
-                kl.returncode == 0,
-                "valid" if kl.returncode == 0 else "missing or expired",
-            )
+    if via and args.boundary != "oss":
+        report, receipt = _delegate_byted_subcommand(
+            cfg, via, "doctor", "automata.doctor/v1", args.boundary
+        )
+        if report is None:
+            return _delegation_error(receipt)
+        label = LEGACY_BOUNDARY if args.boundary == "all" else args.boundary
+        add(
+            f"{label}_doctor_delegated",
+            report["ok"],
+            f"via={via} run={receipt['run_id']}",
+        )
+    elif LEGACY_BOUNDARY in cfg.allowed:
+        kl = subprocess.run(
+            ["/usr/bin/klist", "-s"], capture_output=True, text=True, timeout=10
+        )
+        add(
+            "kerberos_tgt",
+            kl.returncode == 0,
+            "valid" if kl.returncode == 0 else "missing or expired",
+        )
 
-    configured = [
-        f"{p.get('name', 'unknown')}({p.get('boundary', 'unknown')})"
-        for p in (cfg.get("providers") or [])
-        if isinstance(p, dict)
-    ]
+    configured = [f"{p.name}({p.boundary})" for p in cfg.refs]
     add(
         "providers_configured",
         True,
@@ -1696,18 +1980,23 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     )
 
     du = shutil.disk_usage(
-        cfg["repos_root"] if cfg["repos_root"].exists() else Path.home()
+        cfg.config.repos_root if cfg.config.repos_root.exists() else Path.home()
     )
     free_gib = du.free / (1024**3)
     add("disk_free_gib", free_gib >= 5.0, f"{free_gib:.1f} GiB free")
 
     ok = all(c["ok"] for c in checks)
     if args.json:
-        print(
-            json.dumps(
-                {"schema": "automata.doctor/v1", "ok": ok, "checks": checks}, indent=2
+        report_data: dict[str, Any] = {
+            "schema": "automata.doctor/v1",
+            "ok": ok,
+            "checks": checks,
+        }
+        if cfg.worker:
+            report_data.update(
+                worker=cfg.worker, count=len(checks), boundary=args.boundary
             )
-        )
+        print(json.dumps(report_data, indent=2))
     else:
         _print_table(
             ["CHECK", "STATUS", "DETAIL"],
@@ -1716,73 +2005,28 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-def _resolve_profile(
-    profile_name: str, cfg: dict[str, Any], root: Path, allow_byted: bool
-) -> tuple[dict[str, Any] | None, int | None]:
-    if not workspace.NAME_PATTERN.fullmatch(profile_name):
-        return None, _deny_byted("Supply a profile name from the profiles directory.")
-    json_path = cfg["profiles_dir"] / f"{profile_name}.json"
-    if not json_path.is_file():
-        for prov in _load_providers(cfg, allow_byted):
-            pdir = prov.get("profiles_dir")
-            if pdir is not None:
-                cand = pdir / f"{profile_name}.json"
-                if cand.is_file():
-                    json_path = cand
-                    break
-    if not json_path.is_file():
-        print(
-            json.dumps(
-                {
-                    "schema": "automata.error/v1",
-                    "error": "profile_not_found",
-                    "profile": profile_name,
-                }
-            ),
-            file=sys.stderr,
-        )
-        return None, 1
-
-    data = json.loads(json_path.read_text(encoding="utf-8"))
-    _, all_repos = _load_manifest(cfg, allow_byted)
-    by_name = {r["name"]: r for r in all_repos}
-    if "repositories" in data:
-        repositories = [
-            {**repo, "path": str(root / name)}
-            for repo in data["repositories"]
-            if (name := Path(repo["path"]).name) in by_name
-        ]
-    else:
-        repositories = [
-            {
-                "path": str(root / name),
-                "label": name,
-                "branch": by_name[name].get("default_bookmark", "main"),
-            }
-            for name in data.get("repos", [])
-            if name in by_name
-        ]
-    if not repositories:
-        return None, _deny_byted("Profile has no repositories in the visible manifest.")
-    return {
-        "name": data.get("name", profile_name),
-        "title": data.get("title", profile_name),
-        "repositories": repositories,
-    }, None
+def _resolve_profile(profile_name: str, cfg: Runtime, root: Path) -> dict[str, Any]:
+    protocol.validate_identifier(profile_name, "profile.name")
+    profile = cfg.catalog.profiles.get(profile_name)
+    if profile is None:
+        if cfg.hidden:
+            raise protocol.BoundaryDenied(
+                "profile", "profile may belong to a restricted provider"
+            )
+        raise protocol.ConformanceError("profile", "profile_not_found")
+    return protocol.resolve_profile(
+        profile, root=root, repos=cfg.catalog.repos
+    ).as_dict()
 
 
 def cmd_hydrate_profile(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    root = Path(args.root) if args.root else cfg["repos_root"]
-    data, err = _resolve_profile(args.profile, cfg, root, _allow_byted(args))
-    if err is not None:
-        return err
-    assert data is not None
+    root = Path(args.root) if args.root else cfg.config.repos_root
+    data = _resolve_profile(args.profile, cfg, root)
     rendered = json.dumps(data, indent=2) + "\n"
     if args.out:
         out_path = Path(args.out)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(rendered, encoding="utf-8")
+        _atomic_write(out_path, rendered)
     else:
         print(rendered, end="")
     return 0
@@ -1804,318 +2048,312 @@ def _resolve_estate_key(archive_dir: Path, explicit_key: str | None) -> str:
 
 
 def _blob_store_root(store_dir: str, key_prefix: str | None) -> Path:
-    root = Path(store_dir).resolve()
-    if not key_prefix:
-        return root
-    prefix = Path(key_prefix)
-    if prefix.is_absolute() or ".." in prefix.parts or "\\" in key_prefix:
-        raise ValueError("invalid --key-prefix")
-    return root / prefix
+    return (
+        Path(store_dir).joinpath(*_key_parts(key_prefix))
+        if key_prefix
+        else Path(store_dir)
+    )
+
+
+def _assemble(profile: dict[str, Any], root: Path, dest: Path, mode: str) -> str:
+    target = _absolute_root(dest)
+    _check_root(target, "dest")
+    if target.exists():
+        raise FileExistsError("output already exists")
+    sources = [(row["label"], Path(row["path"])) for row in profile["repositories"]]
+    if any(target.is_relative_to(source) for _, source in sources):
+        raise ValueError("cannot stage inside a source checkout")
+    workspace.checkout_folders(sources)
+    for row, (_, source) in zip(profile["repositories"], sources):
+        if not workspace._on_branch(source, row["branch"]):
+            raise ValueError("checkout does not match the requested branch or bookmark")
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".assemble-", dir=target.parent) as tmp:
+        stage = Path(tmp) / "publish"
+        stage.mkdir(mode=0o700)
+        if mode == "hydrate":
+            _atomic_write(stage / "profile.json", json.dumps(profile, indent=2) + "\n")
+            output = workspace.hydrate(root, stage / "workspace", profile=profile)
+            result = str(dest / output.relative_to(stage))
+        else:
+            estate_src = stage / "estate-src"
+            selections = []
+            for _, source in sources:
+                selection = f"repo/{source.name}"
+                shutil.copytree(source, estate_src / selection, symlinks=True)
+                selections.append(selection)
+            result = estate.snapshot(estate_src, stage / "archive", selections)
+        _publish_directory(stage, target)
+    return result
 
 
 def cmd_assemble(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    allow_byted = _allow_byted(args)
-    root = Path(args.root) if args.root else cfg["repos_root"]
-    profile, err = _resolve_profile(args.profile, cfg, root, allow_byted)
-    if err is not None:
-        return err
-    assert profile is not None
+    root = Path(args.root) if args.root else cfg.config.repos_root
+    profile = _resolve_profile(args.profile, cfg, root)
     dest = (
         Path(args.dest)
         if args.dest
-        else cfg["repos_root"].parent / "sandbox" / f"assemble-{args.profile}"
+        else cfg.config.repos_root.parent / "sandbox" / f"assemble-{args.profile}"
     )
-    dest.mkdir(parents=True, exist_ok=True)
-
-    if args.mode == "hydrate":
-        ws_dir = dest / "workspace"
-        if ws_dir.is_symlink():
-            ws_dir.unlink()
-        elif ws_dir.exists():
-            shutil.rmtree(ws_dir)
-        profile_file = dest / "profile.json"
-        profile_file.write_text(json.dumps(profile, indent=2) + "\n", encoding="utf-8")
-        try:
-            workspace_file = workspace.hydrate(
-                root.resolve(),
-                ws_dir,
-                profile=profile,
-            )
-            ok = True
-            exit_code = 0
-            err_msg = ""
-            out_msg = str(workspace_file)
-        except Exception as exc:
-            ok = False
-            exit_code = 1
-            err_msg = str(exc)
-            out_msg = ""
-        payload: dict[str, Any] = {
-            "schema": "automata.assemble/v1",
-            "mode": "hydrate",
-            "engine": "automata_ops.workspace",
-            "profile": args.profile,
-            "repo_count": len(profile["repositories"]),
-            "dest": str(dest),
-            "ok": ok,
-            "exit_code": exit_code,
-            "stdout": out_msg[:1000],
-            "stderr": err_msg[:1000],
-        }
-        if args.json:
-            print(json.dumps(payload, indent=2))
-        else:
-            tag = "OK" if payload["ok"] else "FAIL"
-            print(
-                f"{tag} hydrate {args.profile} ({payload['repo_count']} repos) -> {ws_dir}"
-            )
-            if not payload["ok"] and payload["stderr"]:
-                print(payload["stderr"], file=sys.stderr)
-        return 0 if payload["ok"] else 1
-
-    estate_src = dest / "estate-src"
-    repo_stage = estate_src / "repo"
-    archive_dir = dest / "archive"
-    if estate_src.exists():
-        shutil.rmtree(estate_src)
-    if archive_dir.exists():
-        shutil.rmtree(archive_dir)
-    repo_stage.mkdir(parents=True, exist_ok=True)
-    archive_dir.mkdir(parents=True, exist_ok=True)
-
-    staged = []
-    for item in profile["repositories"]:
-        src = Path(item["path"])
-        if not src.is_dir():
-            print(
-                json.dumps(
-                    {
-                        "schema": "automata.error/v1",
-                        "error": "repo_missing",
-                        "repo": src.name,
-                    }
-                ),
-                file=sys.stderr,
-            )
-            return 1
-        shutil.copytree(src, repo_stage / src.name, symlinks=True)
-        staged.append(src.name)
-
+    names = [Path(item["path"]).name for item in profile["repositories"]]
+    engine = "workspace" if args.mode == "hydrate" else "estate"
     try:
-        key = estate.snapshot(
-            estate_src,
-            archive_dir,
-            [f"repo/{name}" for name in staged],
-        )
-        ok = True
-        exit_code = 0
-        err_msg = ""
-    except Exception as exc:
-        key = ""
-        ok = False
-        exit_code = 1
-        err_msg = str(exc)
-    payload = {
+        output = _assemble(profile, root, dest, args.mode)
+        code, error = 0, ""
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        code, output, error = 1, "", _sanitize_text(str(exc))[0][:1000]
+    payload: dict[str, Any] = {
         "schema": "automata.assemble/v1",
-        "mode": "estate",
-        "engine": "automata_ops.estate",
+        "mode": args.mode,
+        "engine": f"automata_ops.{engine}",
         "profile": args.profile,
-        "repos": staged,
-        "repo_count": len(staged),
-        "key": key,
+        "repo_count": len(names),
         "dest": str(dest),
-        "ok": ok,
-        "exit_code": exit_code,
-        "stdout": key,
-        "stderr": err_msg[:1000],
+        "ok": code == 0,
+        "exit_code": code,
+        "stdout": output,
+        "stderr": error,
     }
+    if args.mode == "estate":
+        payload.update(repos=names, key=output)
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
-        tag = "OK" if payload["ok"] else "FAIL"
-        print(
-            f"{tag} estate snapshot {args.profile} ({len(staged)} repos) -> {archive_dir} key={key}"
-        )
-        if not payload["ok"] and payload["stderr"]:
-            print(payload["stderr"], file=sys.stderr)
-    return 0 if payload["ok"] else 1
+        tag = "OK" if not code else "FAIL"
+        print(f"{tag} {args.mode} {args.profile} ({len(names)} repos) -> {dest}")
+        if error:
+            print(error, file=sys.stderr)
+    return code
 
 
 def _resolve_blobstore(
-    cfg: dict[str, Any],
-    store_name: str,
-    allow_byted: bool,
-    extra_args: list[str],
-) -> tuple[SubprocessBlobStore | None, int | None]:
-    providers = _load_providers(cfg, allow_byted)
-    for prov in providers:
-        if not prov.get("loaded"):
-            continue
-        spec = (prov.get("blobstores") or {}).get(store_name)
-        if spec is not None:
-            return (
-                SubprocessBlobStore(
-                    spec["command"],
-                    extra_args=extra_args,
-                    cwd=spec["cwd"],
-                ),
-                None,
+    cfg: Runtime, store_name: str, extra_args: list[str]
+) -> SubprocessBlobStore:
+    protocol.validate_identifier(store_name, "blobstore.name")
+    spec = cfg.catalog.blobstores.get(store_name)
+    if spec is None:
+        if cfg.hidden:
+            raise protocol.BoundaryDenied(
+                "blobstore", "blobstore may belong to a restricted provider"
             )
-    if not allow_byted and any(
-        p.get("boundary") == "byted" and not p.get("loaded") for p in providers
-    ):
-        return (
-            None,
-            _deny_byted(
-                f"blobstore '{store_name}' may belong to a restricted provider; "
-                "requires --allow-byted or AUTOMATA_ALLOW_BYTED=1."
-            ),
+        raise protocol.ConformanceError("blobstore", "blobstore_not_found")
+    return SubprocessBlobStore(spec.command, extra_args=extra_args, cwd=spec.cwd)
+
+
+def _summarize_provider(
+    provider: protocol.ProviderResult, catalog: protocol.Catalog
+) -> dict[str, Any]:
+    if isinstance(provider, protocol.Delegated):
+        return asdict(provider)
+
+    def owned(kind: str) -> list[str]:
+        return sorted(
+            name
+            for (key, name), owner in catalog.owners.items()
+            if key == kind and owner == provider.name
         )
-    print(
-        json.dumps(
-            {
-                "schema": "automata.error/v1",
-                "error": "blobstore_not_found",
-                "blobstore": store_name,
-            }
-        ),
-        file=sys.stderr,
-    )
-    return None, 1
 
-
-def _summarize_provider(prov: dict[str, Any]) -> dict[str, Any]:
-    if not prov.get("loaded"):
-        return {
-            "name": prov["name"],
-            "boundary": prov["boundary"],
-            "status": prov["status"],
-        }
-    manifest_count = 0
-    mpath: Path | None = prov.get("manifest")
-    if mpath is not None and mpath.is_file():
-        try:
-            manifest_count = len(_read_manifest_file(mpath).get("repos", []))
-        except (OSError, ValueError):
-            manifest_count = 0
-    profiles: list[str] = []
-    pdir: Path | None = prov.get("profiles_dir")
-    if pdir is not None and pdir.is_dir():
-        profiles = sorted(p.stem for p in pdir.glob("*.json") if p.is_file())
     return {
-        "name": prov["name"],
-        "boundary": prov["boundary"],
-        "status": prov["status"],
-        "manifest_count": manifest_count,
-        "profiles": profiles,
-        "blobstores": sorted((prov.get("blobstores") or {}).keys()),
-        "authorized_workers": list(prov.get("authorized_workers") or []),
+        "name": provider.name,
+        "boundary": provider.boundary,
+        "status": "loaded",
+        "manifest_count": len(owned("repo")),
+        "profiles": owned("profile"),
+        "blobstores": owned("blobstore"),
+        "authorized_workers": sorted(provider.spec.authorized_workers or ()),
     }
 
 
-def cmd_providers(args: argparse.Namespace) -> int:
-    cfg = _load_runtime_config(args)
-    allow = _allow_byted(args)
-    via = getattr(args, "via", None)
-    if via and not allow:
-        data, receipt = _delegate_byted_subcommand(
-            cfg=cfg,
-            worker=via,
-            subcmd="providers",
-            group=None,
-            names=None,
-            jobs=1,
-            include_boundary=False,
+def _verify_providers(
+    cfg: Runtime, name: str | None, probe: str | None
+) -> tuple[dict[str, Any], int]:
+    selected = [p for p in cfg.providers if not name or p.name == name]
+    if not selected:
+        if cfg.override and not protocol.boundary_allowed(
+            cfg.override.boundary, cfg.allowed
+        ):
+            raise protocol.BoundaryDenied(
+                "provider", "provider identity requires authorization"
+            )
+        raise protocol.ConformanceError("provider", "no matching providers")
+    catalog = cfg.catalog
+    target = catalog.owners.get(("blobstore", probe)) if probe else None
+    denied = any(isinstance(p, protocol.Delegated) for p in selected)
+    if probe and not denied and target not in {p.name for p in selected}:
+        raise protocol.ConformanceError("blobstore", "no matching blobstore")
+    items = []
+    for provider in selected:
+        result = protocol.verify_provider(
+            provider,
+            catalog=catalog,
+            host_workers=AUTHORIZED_WORKERS,
+            worker=cfg.worker,
         )
-        run_id = receipt.get("run_id")
-        if data is None:
-            print(
-                json.dumps(
-                    {
-                        "schema": "automata.error/v1",
-                        "error": "delegation_failed",
-                        "worker": via,
-                        "supervision_run_id": run_id,
-                        "verdict": receipt.get("verdict"),
-                        "detail": receipt.get("error")
-                        or receipt.get("sanitized_summary", "")[:240],
-                    },
-                    indent=2,
-                ),
-                file=sys.stderr,
-            )
-            return 1
-        out_payload = {
-            "schema": "automata.providers/v1",
-            "supervision_run_id": run_id,
-            "delegated_via": via,
-            "providers": data.get("providers", []),
-        }
-        if args.json:
-            print(json.dumps(out_payload, indent=2))
-        else:
-            _print_table(
-                ["NAME", "BOUNDARY", "STATUS", "REPOS", "PROFILES", "BLOBSTORES"],
-                [
-                    [
-                        p["name"],
-                        p["boundary"],
-                        p["status"],
-                        str(p.get("manifest_count", "-")),
-                        ",".join(p.get("profiles") or []) or "-",
-                        ",".join(p.get("blobstores") or []) or "-",
-                    ]
-                    for p in out_payload["providers"]
+        checks = list(result.checks)
+        if probe and target == provider.name and result.ok and not denied:
+            transport = protocol.verify_blobstore(catalog.blobstores[probe], probe=True)
+            checks = [c for c in checks if c.name != "blobstore_probe"]
+            checks.extend(transport.checks)
+        passed = all(c.status != "fail" for c in checks)
+        items.append(
+            {
+                "name": provider.name,
+                "boundary": provider.boundary,
+                "status": "verified" if passed else "failed",
+                "checks": [
+                    {k: v for k, v in asdict(c).items() if v is not None}
+                    for c in checks
                 ],
-            )
-            print(f"supervised via {via} (run {run_id})")
-        return 0
+            }
+        )
+    ok = all(item["status"] == "verified" for item in items)
+    return {
+        "schema": _VERIFICATION,
+        "ok": ok,
+        "providers": items,
+    }, 2 if denied else int(not ok)
 
-    try:
-        items = [_summarize_provider(p) for p in _load_providers(cfg, allow)]
-    except Exception as exc:
-        print(
-            json.dumps(
-                {
-                    "schema": "automata.error/v1",
-                    "error": "invalid_provider",
-                    "message": str(exc),
-                }
-            ),
-            file=sys.stderr,
+
+def cmd_providers(args: argparse.Namespace) -> int:
+    if not args.verify and (args.name is not None or args.probe_blobstore is not None):
+        raise protocol.SchemaError("verify", "selection and probing require --verify")
+    for option in (args.name, args.probe_blobstore):
+        if option is not None:
+            protocol.validate_identifier(option, "verify")
+    cfg = _load_runtime_config(args)
+    schema = _VERIFICATION if args.verify else _PROVIDERS
+    code = 0
+    payload: dict[str, Any]
+    if args.via:
+        data, receipt = _delegate_byted_subcommand(
+            cfg,
+            args.via,
+            "providers",
+            schema,
+            "all",
+            provider_name=args.name,
+            probe=args.probe_blobstore,
         )
-        return 1
-    out_payload = {"schema": "automata.providers/v1", "providers": items}
-    if args.json:
-        print(json.dumps(out_payload, indent=2))
+        if data is None:
+            code = _delegation_error(receipt)
+            if args.verify and args.json:
+                print(
+                    json.dumps(
+                        {
+                            "schema": schema,
+                            "ok": False,
+                            "providers": [],
+                            "supervision_run_id": receipt.get("run_id"),
+                            "delegated_via": args.via,
+                            "error": "delegation_failed",
+                        },
+                        indent=2,
+                    )
+                )
+            return code
+        payload = {
+            "schema": schema,
+            "supervision_run_id": receipt["run_id"],
+            "delegated_via": args.via,
+            "providers": data["providers"],
+        }
+        if args.verify:
+            payload["ok"] = data["ok"]
+            code = int(not data["ok"])
+    elif args.verify:
+        try:
+            payload, code = _verify_providers(cfg, args.name, args.probe_blobstore)
+        except protocol.ProtocolError as exc:
+            payload = {
+                "schema": schema,
+                "ok": False,
+                "providers": [],
+                "error": exc.code,
+                "field": exc.field,
+                "message": exc.message,
+            }
+            code = 2 if isinstance(exc, protocol.BoundaryDenied) else 1
     else:
-        if not items:
-            print("no providers configured")
-        else:
-            _print_table(
-                ["NAME", "BOUNDARY", "STATUS", "REPOS", "PROFILES", "BLOBSTORES"],
+        payload = {
+            "schema": schema,
+            "providers": [_summarize_provider(p, cfg.catalog) for p in cfg.providers],
+        }
+    if cfg.worker:
+        payload.update(worker=cfg.worker, count=len(payload["providers"]))
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    elif args.verify:
+        for item in payload["providers"]:
+            print(f"{item['name']} ({item['boundary']}): {item['status']}")
+            for check in item["checks"]:
+                print(
+                    f"  {check['name']}: {check['status']} {check.get('code', '')}".rstrip()
+                )
+        if payload.get("message"):
+            print(payload["message"], file=sys.stderr)
+    elif not payload["providers"]:
+        print("no providers configured")
+    else:
+        _print_table(
+            ["NAME", "BOUNDARY", "STATUS", "REPOS", "PROFILES", "BLOBSTORES"],
+            [
                 [
-                    [
-                        p["name"],
-                        p["boundary"],
-                        p["status"],
-                        str(p.get("manifest_count", "-")),
-                        ",".join(p.get("profiles") or []) or "-",
-                        ",".join(p.get("blobstores") or []) or "-",
-                    ]
-                    for p in items
-                ],
-            )
-    return 0
+                    p["name"],
+                    p["boundary"],
+                    p["status"],
+                    str(p.get("manifest_count", "-")),
+                    ",".join(p.get("profiles") or []) or "-",
+                    ",".join(p.get("blobstores") or []) or "-",
+                ]
+                for p in payload["providers"]
+            ],
+        )
+    if args.via and not args.json:
+        print(f"supervised via {args.via} (run {payload['supervision_run_id']})")
+    return code
+
+
+def _hydrate_input(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    source = Path(args.profile)
+    if (
+        source.name == args.profile
+        and source.suffix != ".json"
+        and not source.is_file()
+    ):
+        return _resolve_profile(args.profile, _load_runtime_config(args), root)
+
+    document = protocol._read_json(source, "profile")
+    profile = protocol.validate_profile(document)
+    if args.config or args.manifest or args.provider:
+        catalog = _load_runtime_config(args).catalog
+        return protocol.resolve_profile(
+            profile, root=root, repos=catalog.repos
+        ).as_dict()
+
+    # A standalone file supplies its own checkout selection and optional pins.
+    if not profile.repositories or not isinstance(document, dict):
+        raise protocol.SchemaError("repositories", "expected explicit checkouts")
+    for entry in profile.repositories:
+        path = Path(entry.path)
+        if path.is_absolute() and path.parent not in (
+            root.absolute(),
+            _absolute_root(root),
+        ):
+            raise protocol.ContainmentError("path", "expected a direct checkout")
+        _checked_child(root, path.name, "path")
+    return document
 
 
 def cmd_hydrate(args: argparse.Namespace) -> int:
     try:
+        root = Path(args.checkout_root)
+        document = _hydrate_input(args, root)
         workspace_file = workspace.hydrate(
-            Path(args.checkout_root),
+            root,
             Path(args.output),
-            profile=Path(args.profile),
+            profile=document,
             example_source=Path(args.examples_dir) if args.examples_dir else None,
             output_name=args.output_name,
         )
@@ -2131,9 +2369,9 @@ def cmd_hydrate(args: argparse.Namespace) -> int:
             "schema": "automata.hydrate/v1",
             "engine": "automata_ops.workspace",
             "ok": False,
-            "error": str(exc),
+            "error": _sanitize_text(str(exc))[0],
         }
-        code = 1
+        code = 2 if isinstance(exc, protocol.BoundaryDenied) else 1
     if args.json:
         print(json.dumps(payload, indent=2))
     elif code == 0:
@@ -2145,9 +2383,9 @@ def cmd_hydrate(args: argparse.Namespace) -> int:
 
 def cmd_estate(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    allow = _allow_byted(args)
     action = args.estate_action
     archive_dir = Path(args.archive_dir)
+    failure_code = 1
     try:
         if action == "snapshot":
             key = estate.snapshot(
@@ -2196,14 +2434,12 @@ def cmd_estate(args: argparse.Namespace) -> int:
                 )
                 return 2
             if action == "pull" and not args.key:
+                failure_code = 2
                 raise ValueError("estate pull requires --key <sha256>")
             if args.blobstore:
-                remote, berr = _resolve_blobstore(
-                    cfg, args.blobstore, allow, list(args.blobstore_arg or [])
+                store_obj: Any = _resolve_blobstore(
+                    cfg, args.blobstore, list(args.blobstore_arg or [])
                 )
-                if berr is not None or remote is None:
-                    return berr if berr is not None else 1
-                store_obj: Any = remote
                 target_desc: dict[str, str] = {"blobstore": args.blobstore}
             else:
                 store_obj = LocalFilesystemBlobStore(
@@ -2232,18 +2468,20 @@ def cmd_estate(args: argparse.Namespace) -> int:
             }
         else:
             raise ValueError(f"unknown estate action: {action}")
+    except protocol.ProtocolError:
+        raise
     except Exception as exc:
         err_payload = {
             "schema": "automata.estate/v1",
             "action": action,
             "ok": False,
-            "error": str(exc),
+            "error": _sanitize_text(str(exc))[0],
         }
         if args.json:
             print(json.dumps(err_payload, indent=2))
         else:
-            print(f"FAIL estate {action}: {exc}", file=sys.stderr)
-        return 1
+            print(f"FAIL estate {action}: {err_payload['error']}", file=sys.stderr)
+        return failure_code
 
     if args.json:
         print(json.dumps(payload, indent=2))
@@ -2270,7 +2508,7 @@ def cmd_mainline(args: argparse.Namespace) -> int:
     except Exception as exc:
         result = {}
         ok = False
-        err_msg = str(exc)
+        err_msg = _sanitize_text(str(exc))[0]
     payload: dict[str, Any] = {
         "schema": "automata.mainline/v1",
         "action": action,
@@ -2286,7 +2524,7 @@ def cmd_mainline(args: argparse.Namespace) -> int:
     else:
         if ok:
             print(
-                f"OK mainline {action} branch={args.branch} status={result.get('status', '-')}"
+                f"OK mainline {action} branch={args.branch} status={result.get('state', '-')}"
             )
         else:
             print(f"FAIL mainline {action}: {err_msg}", file=sys.stderr)
@@ -2295,112 +2533,17 @@ def cmd_mainline(args: argparse.Namespace) -> int:
 
 def cmd_path(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    allow_byted = _allow_byted(args)
-    repos_root, _, err = _select_repos(
-        cfg, "all" if allow_byted else "oss", allow_byted, names=[args.repo]
+    _require_known(cfg, [args.repo])
+    if args.repo not in cfg.catalog.repos:
+        raise protocol.ConformanceError("repo.name", "unknown_repos")
+    target = _checked_child(
+        cfg.catalog.repos_root or cfg.config.repos_root, args.repo, "repo.name"
     )
-    if err is not None:
-        return err
-    assert repos_root is not None
-    target = repos_root.absolute() / args.repo
     if not target.is_dir():
         print(f"repo not cloned: {target}", file=sys.stderr)
         return 1
-    print(target)
+    print((cfg.catalog.repos_root or cfg.config.repos_root) / args.repo)
     return 0
-
-
-def cmd_exec(args: argparse.Namespace) -> int:
-    command = list(args.cmd)
-    if command and command[0] == "--":
-        command = command[1:]
-    if not command:
-        print("missing command after --", file=sys.stderr)
-        return 2
-    cfg = _load_runtime_config(args)
-    via = getattr(args, "via", None)
-    allow = _allow_byted(args)
-
-    if via and args.boundary in ("byted", "all") and not allow:
-        local_results: list[dict[str, Any]] = []
-        if args.boundary == "all":
-            repos_root, oss_sel, err = _select_repos(
-                cfg, "oss", False, args.group, args.repos
-            )
-            if err is not None:
-                return err
-            assert repos_root is not None
-            oss_root = repos_root
-            local_results = _parallel_map(
-                lambda e: _exec_one(e, oss_root, command), oss_sel, args.jobs
-            )
-        results, run_id, derr = _handle_delegated_collection(
-            args,
-            cfg,
-            "exec",
-            "automata.exec/v1",
-            local_results,
-            extra_args=["--", *command],
-        )
-        if derr is not None:
-            return derr
-        ok = all(r["ok"] for r in results)
-        if args.json:
-            print(
-                json.dumps(
-                    {
-                        "schema": "automata.exec/v1",
-                        "supervision_run_id": run_id,
-                        "delegated_via": via,
-                        "ok": ok,
-                        "count": len(results),
-                        "results": results,
-                    },
-                    indent=2,
-                )
-            )
-        else:
-            for r in results:
-                tag = "OK" if r["ok"] else f"EXIT {r['exit_code']}"
-                print(f"=== {r['name']} [{tag}] ===")
-                if r["stdout"]:
-                    print(r["stdout"])
-                if r["stderr"]:
-                    print(r["stderr"], file=sys.stderr)
-            print(f"supervised via {via} (run {run_id})")
-        return 0 if ok else 1
-
-    repos_root, selected, err = _select_repos(
-        cfg, args.boundary, allow, args.group, args.repos
-    )
-    if err is not None:
-        return err
-    assert repos_root is not None
-    results = _parallel_map(
-        lambda e: _exec_one(e, repos_root, command), selected, args.jobs
-    )
-    ok = all(r["ok"] for r in results)
-    if args.json:
-        print(
-            json.dumps(
-                {
-                    "schema": "automata.exec/v1",
-                    "ok": ok,
-                    "count": len(results),
-                    "results": results,
-                },
-                indent=2,
-            )
-        )
-    else:
-        for r in results:
-            tag = "OK" if r["ok"] else f"EXIT {r['exit_code']}"
-            print(f"=== {r['name']} [{tag}] ===")
-            if r["stdout"]:
-                print(r["stdout"])
-            if r["stderr"]:
-                print(r["stderr"], file=sys.stderr)
-    return 0 if ok else 1
 
 
 def _exec_one(
@@ -2492,7 +2635,7 @@ def cmd_delegate(args: argparse.Namespace) -> int:
 
 def cmd_runs(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    ledger = cfg["runs_dir"] / "ledger.jsonl"
+    ledger = _checked_child(cfg.config.runs_dir, "ledger.jsonl", "ledger")
     if not ledger.is_file():
         if args.json:
             print(json.dumps({"schema": "automata.runs/v1", "runs": []}, indent=2))
@@ -2529,7 +2672,8 @@ def cmd_runs(args: argparse.Namespace) -> int:
 
 def cmd_inspect(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    receipt_path = cfg["runs_dir"] / args.run_id / "receipt.json"
+    directory = _checked_child(cfg.config.runs_dir, args.run_id, "run_id")
+    receipt_path = _checked_child(directory, "receipt.json", "receipt")
     if not receipt_path.is_file():
         print(
             json.dumps(
@@ -2542,7 +2686,13 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    data = json.loads(receipt_path.read_text(encoding="utf-8"))
+    data = protocol._read_json(receipt_path, "receipt")
+    if (
+        not isinstance(data, dict)
+        or data.get("run_id") != args.run_id
+        or not all(key in data for key in ("worker", "verdict"))
+    ):
+        raise protocol.SchemaError("run_id", "receipt identity mismatch")
     if args.json:
         print(json.dumps(data, indent=2))
     else:
@@ -2550,6 +2700,8 @@ def cmd_inspect(args: argparse.Namespace) -> int:
         print(f"worker:     {data['worker']} ({data.get('model')})")
         print(f"scope:      {data.get('scope')}")
         print(f"verdict:    {data.get('verdict')} (exit {data.get('exit_code')})")
+        if "inner_exit_code" in data:
+            print(f"inner_exit: {data['inner_exit_code']}")
         print(f"duration_s: {data.get('duration_s')}")
         print(f"leak_flags: {', '.join(data.get('leak_flags') or []) or 'none'}")
         print(f"run_dir:    {data.get('run_dir')}")
@@ -2559,21 +2711,37 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_access(p: argparse.ArgumentParser, *, global_options: bool = False) -> None:
+    p.add_argument("--allow-byted", action="store_true", default=argparse.SUPPRESS)
+    p.add_argument(
+        "--allow-boundary",
+        action="append",
+        metavar="NAME",
+        dest="global_grants" if global_options else "allow_boundary",
+        help="Grant one exact boundary name. Repeat for additional boundaries.",
+    )
+    p.add_argument(
+        "--provider",
+        default=argparse.SUPPRESS,
+        help="Additional provider manifest path",
+    )
+    p.add_argument(
+        "--provider-boundary",
+        default=argparse.SUPPRESS,
+        help=f"Boundary of the additional provider (default {LEGACY_BOUNDARY})",
+    )
+
+
 def _add_common_selection(p: argparse.ArgumentParser, with_via: bool = False) -> None:
     p.add_argument("repos", nargs="*", help="Optional explicit repo names")
-    p.add_argument(
-        "--group",
-        help="Filter by semantic group (spec/substrate/training/serving/research/reference)",
-    )
-    p.add_argument("--boundary", choices=("oss", "byted", "all"), default="oss")
-    p.add_argument(
-        "--allow-byted", action="store_true", help="Authorized ByteDance agents only"
-    )
+    p.add_argument("--group", help="Filter by semantic group")
+    p.add_argument("--boundary", default="oss")
+    _add_access(p)
     if with_via:
         p.add_argument(
             "--via",
             choices=AUTHORIZED_WORKERS,
-            help="Delegate the code.byted.org slice to an authorized worker under supervision",
+            help="Delegate the restricted selection to an authorized worker",
         )
     p.add_argument("--json", action="store_true", help="Emit JSON output")
 
@@ -2607,9 +2775,9 @@ def main() -> int:
     )
     parser.add_argument("--config", help="Optional path to automata config.json")
     parser.add_argument("--manifest", help="Optional override path to oss.json")
-    parser.add_argument(
-        "--provider", help="Optional extra automata.provider/v1 manifest path"
-    )
+    _add_access(parser, global_options=True)
+    parser.set_defaults(provider=None, provider_boundary=None)
+    parser.add_argument("--supervised-worker", help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_list = sub.add_parser("list", help="List manifest repos")
@@ -2619,42 +2787,42 @@ def main() -> int:
     p_status = sub.add_parser("status", help="Parallel colocated-jj status table")
     _add_common_selection(p_status, with_via=True)
     p_status.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_status.set_defaults(func=cmd_status)
+    p_status.set_defaults(func=_cmd_collection)
 
     p_audit = sub.add_parser("audit", help="Read-only offline compliance audit (JSON)")
     _add_common_selection(p_audit, with_via=True)
     p_audit.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_audit.set_defaults(func=cmd_audit)
+    p_audit.set_defaults(func=_cmd_collection)
 
     p_sync = sub.add_parser(
         "sync", help="Clone missing + fetch clean + track default bookmarks"
     )
     _add_common_selection(p_sync, with_via=True)
     p_sync.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_sync.set_defaults(func=lambda a: _cmd_sync_or_update(a, advance=False))
+    p_sync.set_defaults(func=_cmd_collection)
 
     p_upd = sub.add_parser(
         "update", help="Sync + advance empty clean @ to <default>@origin"
     )
     _add_common_selection(p_upd, with_via=True)
     p_upd.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_upd.set_defaults(func=lambda a: _cmd_sync_or_update(a, advance=True))
+    p_upd.set_defaults(func=_cmd_collection)
 
     p_doc = sub.add_parser(
-        "doctor", help="Check jj, config, paimodex symlink, gh, Kerberos, devx, disk"
+        "doctor", help="Check worker setup, version control and disk space"
     )
-    p_doc.add_argument("--boundary", choices=("oss", "byted", "all"), default="oss")
-    p_doc.add_argument("--allow-byted", action="store_true")
+    p_doc.add_argument("--boundary", default="oss")
+    _add_access(p_doc)
     p_doc.add_argument("--via", choices=AUTHORIZED_WORKERS)
     p_doc.add_argument("--json", action="store_true")
     p_doc.set_defaults(func=cmd_doctor)
 
     p_hp = sub.add_parser(
-        "hydrate-profile", help="Emit a devx workspace hydrate-compatible JSON profile"
+        "hydrate-profile", help="Emit a workspace profile for hydrate"
     )
     p_hp.add_argument("profile", help="Profile name in cohort/profiles/")
     p_hp.add_argument("--root", help="Checkout root directory")
-    p_hp.add_argument("--allow-byted", action="store_true")
+    _add_access(p_hp)
     p_hp.add_argument("--out", help="Write profile JSON to file")
     p_hp.set_defaults(func=cmd_hydrate_profile)
 
@@ -2665,11 +2833,11 @@ def main() -> int:
     p_asm.add_argument("profile", help="Profile name in cohort/profiles/")
     p_asm.add_argument("--mode", choices=("hydrate", "estate"), default="hydrate")
     p_asm.add_argument("--root", help="Checkout root directory")
-    p_asm.add_argument("--dest", help="Output directory")
     p_asm.add_argument(
-        "--devx-worktree", help="Deprecated/unused (native automata_ops is default)"
+        "--dest", help="New output directory. Existing paths are refused."
     )
-    p_asm.add_argument("--allow-byted", action="store_true")
+    p_asm.add_argument("--devx-worktree", help=argparse.SUPPRESS)
+    _add_access(p_asm)
     p_asm.add_argument("--json", action="store_true")
     p_asm.set_defaults(func=cmd_assemble)
 
@@ -2700,7 +2868,9 @@ def main() -> int:
     p_hyd = sub.add_parser(
         "hydrate", help="Hydrate a workspace directory from an explicit profile JSON"
     )
-    p_hyd.add_argument("--profile", required=True, help="Path to profile JSON")
+    p_hyd.add_argument(
+        "--profile", required=True, help="Profile JSON file or catalog name"
+    )
     p_hyd.add_argument("--checkout-root", required=True, help="Checkout root directory")
     p_hyd.add_argument("--output", required=True, help="Fresh output directory")
     p_hyd.add_argument("--examples-dir", default=None, help="Optional examples source")
@@ -2713,8 +2883,18 @@ def main() -> int:
     p_prov = sub.add_parser(
         "providers", help="Inspect configured Automata providers (boundary-safe)"
     )
-    p_prov.add_argument("--provider", default=argparse.SUPPRESS)
-    p_prov.add_argument("--allow-byted", action="store_true")
+    _add_access(p_prov)
+    p_prov.add_argument(
+        "--verify",
+        action="store_true",
+        help="Check provider files, ownership, workers and adapters",
+    )
+    p_prov.add_argument("--name", help="Verify only the named provider")
+    p_prov.add_argument(
+        "--probe-blobstore",
+        metavar="STORE",
+        help="With --verify, write and read a disposable test object. The object remains in the store.",
+    )
     p_prov.add_argument("--via", choices=AUTHORIZED_WORKERS)
     p_prov.add_argument("--json", action="store_true")
     p_prov.set_defaults(func=cmd_providers)
@@ -2734,8 +2914,7 @@ def main() -> int:
             default=[],
             help="Repeatable trailing argument forwarded to the blobstore CLI",
         )
-        p_est_pp.add_argument("--provider", default=argparse.SUPPRESS)
-        p_est_pp.add_argument("--allow-byted", action="store_true")
+        _add_access(p_est_pp)
         p_est_pp.add_argument("--key", help="64-hex snapshot manifest digest")
         p_est_pp.add_argument("--json", action="store_true")
         p_est_pp.set_defaults(func=cmd_estate)
@@ -2759,13 +2938,13 @@ def main() -> int:
 
     p_path = sub.add_parser("path", help="Print absolute path to a repo checkout")
     p_path.add_argument("repo")
-    p_path.add_argument("--allow-byted", action="store_true")
+    _add_access(p_path)
     p_path.set_defaults(func=cmd_path)
 
     p_exec = sub.add_parser("exec", help="Run a command across matching repos")
     _add_common_selection(p_exec, with_via=True)
     p_exec.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_exec.set_defaults(func=cmd_exec)
+    p_exec.set_defaults(func=_cmd_collection)
 
     p_wrk = sub.add_parser(
         "workers", help="List authorized ByteDance workers and live status"
@@ -2777,6 +2956,7 @@ def main() -> int:
         "delegate",
         help="Dispatch a supervised, sanitized task to an authorized ByteDance worker",
     )
+    _add_access(p_del)
     p_del.add_argument("--worker", required=True, help="Authorized worker name")
     p_del.add_argument("--model", help="Optional model override")
     p_del.add_argument("--scope", default="ad-hoc", help="Short task scope label")
@@ -2802,7 +2982,41 @@ def main() -> int:
         args.cmd = trailing
     if args.command == "delegate":
         args.prompt = trailing
-    return args.func(args)
+    try:
+        return args.func(args)
+    except protocol.ProtocolError as exc:
+        code = (
+            2
+            if isinstance(exc, protocol.BoundaryDenied)
+            or exc.field
+            in {"run_id", "repo.name", "profile.name", "verify", "boundary", "provider"}
+            and isinstance(exc, protocol.SchemaError)
+            else 1
+        )
+        error = (
+            exc.message
+            if exc.message
+            in {"unknown_repos", "profile_not_found", "blobstore_not_found"}
+            else exc.code
+        )
+        print(
+            json.dumps(
+                {
+                    "schema": "automata.error/v1",
+                    "error": error,
+                    "field": exc.field,
+                    "message": exc.message,
+                }
+            ),
+            file=sys.stderr,
+        )
+        return code
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print(
+            json.dumps({"schema": "automata.error/v1", "error": "operation_failed"}),
+            file=sys.stderr,
+        )
+        return 1
 
 
 if __name__ == "__main__":

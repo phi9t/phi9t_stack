@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -96,6 +98,7 @@ class EstateTest(unittest.TestCase):
         key = estate.snapshot(self.src, self.store, self.files)
         backend = LocalFilesystemBlobStore(self.root / "remote")
         recorded = []
+        downloads = []
 
         class RecordingRemote:
             def put(self, key, local_path):
@@ -103,6 +106,9 @@ class EstateTest(unittest.TestCase):
                 recorded.append(key)
 
             def get(self, key, local_path):
+                downloads.append(
+                    (local_path, local_path.exists(), local_path.parent.stat().st_mode)
+                )
                 backend.get(key, local_path)
 
         remote = RecordingRemote()
@@ -112,6 +118,11 @@ class EstateTest(unittest.TestCase):
             set(recorded[:-1]),
             {f"{key}/{obj}" for obj in estate.read_index(self.store, key).values()},
         )
+        self.assertEqual(len(downloads), len(recorded))
+        for path, existed, mode in downloads:
+            self.assertFalse(existed)
+            self.assertEqual(mode & 0o077, 0)
+            self.assertFalse(path.parent.exists())
         store = self.root / "download"
         estate.pull(store, key, remote)
         estate.resume(store, key, self.dest)
@@ -127,6 +138,25 @@ class EstateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             estate.pull(bad, key, remote)
         self.assertFalse(bad.exists())
+
+    def test_push_rejects_corrupt_remote_object_or_manifest(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        last = max(estate.read_index(self.store, key).values())
+        manifest = f"{key}/manifest"
+
+        class CorruptingStore(LocalFilesystemBlobStore):
+            def put(self, key, local_path):
+                super().put(key, local_path)
+                if key == damaged:
+                    (root / key).write_bytes(b"corrupt")
+
+        for damaged in (f"{key}/{last}", manifest):
+            with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    estate.push(self.store, key, CorruptingStore(root))
+                self.assertEqual((root / damaged).read_bytes(), b"corrupt")
+                self.assertEqual((root / manifest).exists(), damaged == manifest)
 
     def test_blob_store_rejects_invalid_keys_and_symlinks(self):
         root = self.root / "remote"
@@ -156,6 +186,136 @@ class EstateTest(unittest.TestCase):
         remote.get("a/b", self.dest)
         self.assertEqual(self.dest.read_bytes(), file.read_bytes())
 
+    def test_local_store_rejects_symlinks_at_root_prefix_and_leaf(self):
+        backing = self.root / "objects"
+        backing.mkdir()
+        original = backing / "blob"
+        original.write_bytes(b"original")
+        alias = self.root / "alias"
+        alias.symlink_to(backing)
+        (backing / "leaf").symlink_to(original)
+        for root, key in (
+            (alias, "blob"),
+            (alias / "prefix", "blob"),
+            (self.root, "alias/blob"),
+            (backing, "leaf"),
+        ):
+            remote = LocalFilesystemBlobStore(root)
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                remote.put(key, self.src / self.files[0])
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                remote.get(key, self.dest)
+        self.assertFalse(self.dest.exists())
+        self.assertFalse((backing / "prefix").exists())
+        self.assertEqual(original.read_bytes(), b"original")
+
+    def test_local_store_repeated_put_cannot_replace_different_bytes(self):
+        remote = LocalFilesystemBlobStore(self.store)
+        for _ in range(2):
+            remote.put("key", self.src / self.files[0])
+        with self.assertRaises(ValueError):
+            remote.put("key", self.src / self.files[1])
+        remote.get("key", self.dest)
+        self.assertEqual(
+            self.dest.read_bytes(), (self.src / self.files[0]).read_bytes()
+        )
+
+    def test_subprocess_get_only_publishes_new_regular_file_on_success(self):
+        self.dest.write_bytes(b"complete")
+        before = self.dest.stat().st_ino
+        adapter = self.root / "download.py"
+        adapter.write_text(
+            "import sys, time\n"
+            "from pathlib import Path\n"
+            "op, mode, filename = sys.argv[1:]\n"
+            "out = Path(filename)\n"
+            "assert op == 'get' and out.is_absolute() and not out.exists()\n"
+            "assert out.parent.stat().st_mode & 0o077 == 0\n"
+            "assert out.parent.parent == Path.cwd()\n"
+            "if mode == 'noop': sys.exit(0)\n"
+            "if mode == 'link': out.symlink_to(__file__); sys.exit(0)\n"
+            "if mode == 'directory': out.mkdir(); sys.exit(0)\n"
+            "out.write_bytes(b'new')\n"
+            "if mode == 'partial': sys.exit(4)\n"
+            "if mode == 'slow': time.sleep(30)\n"
+        )
+        contents = set(self.root.iterdir())
+        for mode in ("partial", "noop", "link", "directory", "slow"):
+            remote = SubprocessBlobStore(
+                [sys.executable, str(adapter)],
+                cwd=self.root,
+                timeout=0.2 if mode == "slow" else 5,
+            )
+            with (
+                self.subTest(mode=mode),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                remote.get(mode, self.dest)
+            self.assertEqual(self.dest.stat().st_ino, before)
+            self.assertEqual(self.dest.read_bytes(), b"complete")
+            self.assertEqual(set(self.root.iterdir()), contents)
+        remote = SubprocessBlobStore([sys.executable, str(adapter)], cwd=self.root)
+        remote.get("success", self.dest)
+        self.assertEqual(self.dest.read_bytes(), b"new")
+        self.assertNotEqual(self.dest.stat().st_ino, before)
+
+    def test_no_spawn_for_option_keys_or_symlink_destination(self):
+        remote = SubprocessBlobStore(["unused"])
+        self.dest.symlink_to(self.src / self.files[0])
+        with patch.object(subprocess, "run", side_effect=AssertionError):
+            for key in ("-option", "a/--help", "a/-b/c"):
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    remote.put(key, self.src / self.files[0])
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    remote.get(key, self.root / "unused")
+            with self.assertRaises(ValueError):
+                remote.get("key", self.dest)
+        self.assertTrue(self.dest.is_symlink())
+
+    def test_noisy_adapter_writes_to_null_streams(self):
+        code = (
+            "import os, sys\n"
+            "for stream in (sys.stdout, sys.stderr):\n"
+            "    assert os.path.samestat(os.fstat(stream.fileno()), os.stat(os.devnull))\n"
+            "    stream.write('x' * ((1 << 20) + 1))\n"
+        )
+        remote = SubprocessBlobStore([sys.executable, "-c", code], cwd=self.root)
+        remote.put("noisy", self.src / self.files[0])
+
+    def test_subprocess_failure_has_no_command_or_diagnostics(self):
+        code = (
+            "import sys\n"
+            "print('output-marker')\n"
+            "print('diagnostic-marker', file=sys.stderr)\n"
+            "sys.exit(7)\n"
+        )
+        source = self.src / self.files[0]
+        remote = SubprocessBlobStore(
+            [sys.executable, "-c", code], cwd=self.root, extra_args=["argument-marker"]
+        )
+        with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                remote.put("key-marker", Path(os.path.relpath(source)))
+        args, kwargs = run.call_args
+        self.assertEqual(args[0][-2], str(source.resolve()))
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+        self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+        self.assertFalse(kwargs["shell"])
+        error = caught.exception
+        self.assertEqual(error.returncode, 7)
+        self.assertIsNone(error.stdout)
+        self.assertIsNone(error.stderr)
+        self.assertIsNone(error.__context__)
+        public = str(error) + repr(error) + repr(vars(error))
+        for marker in ("-marker", sys.executable, str(self.root)):
+            self.assertNotIn(marker, public)
+        missing = SubprocessBlobStore([str(self.root / "missing")])
+        with self.assertRaises(subprocess.CalledProcessError) as launch:
+            missing.get("key", self.dest)
+        self.assertNotIn(str(self.root), str(launch.exception))
+        self.assertIsNone(launch.exception.__context__)
+
     def test_subprocess_blob_store_contract_and_errors(self):
         backing = self.root / "sub-remote"
         calls_log = self.root / "calls.log"
@@ -184,12 +344,20 @@ class EstateTest(unittest.TestCase):
         )
         adapter.chmod(0o755)
         remote = SubprocessBlobStore(
-            ["python3", str(adapter)], extra_args=("--tag", "v1"), cwd=self.root
+            [sys.executable, str(adapter)], extra_args=("--tag", "v1"), cwd=self.root
         )
         key = estate.snapshot(self.src, self.store, self.files)
         estate.push(self.store, key, remote)
         lines = calls_log.read_text(encoding="utf-8").splitlines()
-        self.assertTrue(lines[-1].startswith(f"put {key}/manifest --tag v1"))
+        objects = sorted(set(estate.read_index(self.store, key).values()))
+        self.assertEqual(
+            lines,
+            [
+                f"{op} {key}/{name} --tag v1"
+                for name in [*objects, "manifest"]
+                for op in ("put", "get")
+            ],
+        )
         pulled = self.root / "sub-pulled"
         estate.pull(pulled, key, remote)
         estate.resume(pulled, key, self.dest)
@@ -288,9 +456,13 @@ class ColocatedJujutsuTest(unittest.TestCase):
 
     def test_rejects_linked_git_worktree_and_its_main_checkout(self):
         linked = self.src / "repo" / "linked"
-        self.run_in(
-            self.repo, "git", "worktree", "add", "--detach", str(linked), "HEAD"
-        )
+        linked.mkdir()
+        metadata = self.repo / ".git/worktrees/linked"
+        metadata.mkdir(parents=True)
+        (linked / ".git").write_text(f"gitdir: {metadata}\n")
+        (metadata / "gitdir").write_text(f"{linked / '.git'}\n")
+        (metadata / "commondir").write_text("../..\n")
+        (metadata / "HEAD").write_text(self.commit(self.repo, "@-") + "\n")
         for name in ("repo/linked", "repo/app"):
             with (
                 self.subTest(name=name),
