@@ -1,0 +1,5 @@
+{
+  "name": "spec",
+  "title": "Spec & Developer Environment",
+  "repos": ["vignette", "phi9t_stack", "emacs-devx", "devx"]
+}

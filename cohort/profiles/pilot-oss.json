@@ -1,0 +1,21 @@
+{
+  "name": "pilot-oss",
+  "title": "Automata OSS Pilot (colocated jj)",
+  "repositories": [
+    {
+      "path": "/Users/bytedance/automata/repos/vignette",
+      "label": "vignette",
+      "branch": "main"
+    },
+    {
+      "path": "/Users/bytedance/automata/repos/agon",
+      "label": "agon",
+      "branch": "main"
+    },
+    {
+      "path": "/Users/bytedance/automata/repos/phi9t_stack",
+      "label": "phi9t_stack",
+      "branch": "main"
+    }
+  ]
+}

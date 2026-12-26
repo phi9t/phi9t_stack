@@ -1,0 +1,14 @@
+{
+  "name": "research",
+  "title": "Research & Analysis",
+  "repos": [
+    "hyvr",
+    "ferric",
+    "traj",
+    "nccl_technica",
+    "tensor_compile_technica",
+    "mathforge-mini",
+    "ultron",
+    "agentic_oncall_triage"
+  ]
+}

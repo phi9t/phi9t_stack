@@ -37,6 +37,10 @@ skillset definition; method entrypoints link to it instead of copying its rules.
   evidence notes, separate from the stable recipes.
 - `legacy.json` records exact pre-rebuild identities. Retire only matching files;
   modified legacy content belongs to the user and must remain intact.
+- `cohort/oss.json`, `cohort/profiles/*.json`, and `scripts/automata.py` own the
+  OSS cohort manifest, semantic workspace profiles, and supervised delegation CLI
+  for authorized ByteDance workers (`paimodex`, `inkodex`, `dsrv`, `qwendo`,
+  `mustang`). Private `code.byted.org` overlays never enter this repository.
 
 ## Changes
 

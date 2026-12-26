@@ -1,0 +1,178 @@
+{
+  "schema": "automata.manifest/v1",
+  "repos_root": "/Users/bytedance/automata/repos",
+  "repos": [
+    {
+      "name": "vignette",
+      "boundary": "oss",
+      "group": "spec",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/vignette.git",
+      "pilot": true
+    },
+    {
+      "name": "phi9t_stack",
+      "boundary": "oss",
+      "group": "spec",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/phi9t_stack.git",
+      "pilot": true
+    },
+    {
+      "name": "emacs-devx",
+      "boundary": "oss",
+      "group": "spec",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/emacs-devx.git"
+    },
+    {
+      "name": "insula",
+      "boundary": "oss",
+      "group": "substrate",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/insula.git"
+    },
+    {
+      "name": "westphalia",
+      "boundary": "oss",
+      "group": "substrate",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/westphalia.git"
+    },
+    {
+      "name": "vaso",
+      "boundary": "oss",
+      "group": "training",
+      "default_bookmark": "ultron/mainline",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/vaso.git"
+    },
+    {
+      "name": "ringbus",
+      "boundary": "oss",
+      "group": "training",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/ringbus.git"
+    },
+    {
+      "name": "island-training",
+      "boundary": "oss",
+      "group": "training",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/island-training.git"
+    },
+    {
+      "name": "agon",
+      "boundary": "oss",
+      "group": "serving",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/agon.git",
+      "pilot": true
+    },
+    {
+      "name": "mustang",
+      "boundary": "oss",
+      "group": "serving",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/mustang.git"
+    },
+    {
+      "name": "qwendo",
+      "boundary": "oss",
+      "group": "serving",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/qwendo.git"
+    },
+    {
+      "name": "inkodex",
+      "boundary": "oss",
+      "group": "serving",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/inkodex.git"
+    },
+    {
+      "name": "dsrv",
+      "boundary": "oss",
+      "group": "serving",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/dsrv.git"
+    },
+    {
+      "name": "hyvr",
+      "boundary": "oss",
+      "group": "research",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/hyvr.git"
+    },
+    {
+      "name": "ferric",
+      "boundary": "oss",
+      "group": "research",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/ferric.git"
+    },
+    {
+      "name": "traj",
+      "boundary": "oss",
+      "group": "research",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/traj.git"
+    },
+    {
+      "name": "nccl_technica",
+      "boundary": "oss",
+      "group": "research",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/nccl_technica.git"
+    },
+    {
+      "name": "tensor_compile_technica",
+      "boundary": "oss",
+      "group": "research",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/tensor_compile_technica.git"
+    },
+    {
+      "name": "mathforge-mini",
+      "boundary": "oss",
+      "group": "research",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/mathforge-mini.git"
+    },
+    {
+      "name": "torchtitan",
+      "boundary": "oss",
+      "group": "reference",
+      "default_bookmark": "main",
+      "transport": "https",
+      "url": "https://github.com/pytorch/torchtitan.git",
+      "single_branch": true
+    },
+    {
+      "name": "monarch",
+      "boundary": "oss",
+      "group": "reference",
+      "default_bookmark": "main",
+      "transport": "https",
+      "url": "https://github.com/meta-pytorch/monarch.git"
+    }
+  ]
+}

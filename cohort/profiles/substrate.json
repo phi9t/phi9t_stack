@@ -1,0 +1,14 @@
+{
+  "name": "substrate",
+  "title": "Compute & Storage Substrate",
+  "repos": [
+    "insula",
+    "westphalia",
+    "armada",
+    "metalite",
+    "ciel",
+    "authsmith",
+    "waystone",
+    "phi9t_ciel_westphalia"
+  ]
+}
