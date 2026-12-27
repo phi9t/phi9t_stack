@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -183,3 +184,50 @@ class MainlineTest(unittest.TestCase):
         )
         self.assertEqual(result["state"], "operation-in-progress")
         self.assertEqual(git(self.replica, "rev-parse", "HEAD"), self.base)
+
+    def test_colocated_jj_detached_head_fast_forwards_via_jj(self):
+        jj_exe = shutil.which("jj")
+        if not jj_exe:
+            self.skipTest("jj not installed")
+        jj_replica = Path(self.temp.name) / "jj-replica"
+        remote_url = str(self.remote.resolve())
+        subprocess.run(
+            [
+                jj_exe,
+                "--no-pager",
+                "git",
+                "clone",
+                "--colocate",
+                remote_url,
+                str(jj_replica),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.run(
+            [
+                jj_exe,
+                "--no-pager",
+                "-R",
+                str(jj_replica),
+                "bookmark",
+                "track",
+                "trunk@origin",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        # Advance origin once more so jj_replica is behind while HEAD is detached
+        next_tip = self.commit(self.authority, "third")
+        git(self.authority, "push", "origin", "trunk")
+        audit = mainline.reconcile(jj_replica, remote_url, branch="trunk")
+        self.assertEqual(audit["state"], "unknown-ancestry")
+        self.assertEqual(audit["branch"], "trunk")
+        self.assertEqual(audit["head"], self.tip)
+        self.assertEqual(audit["tip"], next_tip)
+        updated = mainline.reconcile(jj_replica, remote_url, branch="trunk", apply=True)
+        self.assertEqual(updated["state"], "current")
+        self.assertEqual(updated["head"], next_tip)
+        self.assertEqual((jj_replica / "source.txt").read_text(), "third")

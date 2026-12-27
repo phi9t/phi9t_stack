@@ -47,3 +47,14 @@ After confirmed integration, retire the task worktree and branch when no longer
 needed. Preserve uncommitted work and useful ignored artifacts before cleanup;
 use recoverable managed archival when available. An open task or an unlanded
 branch is not abandoned work merely because it is old.
+
+## Colocated Jujutsu (`jj`) workspaces
+
+In colocated `.jj` + `.git` repositories, execute all repository mutations with
+`jj --no-pager` rather than raw `git` commands. Detached Git `HEAD` on the
+mainline commit is normal when the working copy `@` is empty and `@-` matches
+the tracked mainline bookmark. Create task workspaces with
+`jj workspace add --name <task> -r <mainline>@origin <path>` off a permanent
+integration clone (never directly off a pristine mirror under `repos/`), land
+linearly with `jj rebase`, `jj bookmark set`, and `jj git push`, and run
+`jj workspace forget <task>` before removing the temporary directory.

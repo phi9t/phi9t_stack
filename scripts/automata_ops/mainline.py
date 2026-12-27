@@ -3,10 +3,40 @@ from __future__ import annotations
 import fcntl
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 _OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def _jj(repo: Path, *args: str, allowed: tuple[int, ...] = (0,)) -> str:
+    exe = shutil.which("jj") or "jj"
+    env = {
+        key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+    }
+    env.update(
+        GIT_TERMINAL_PROMPT="0",
+        GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8",
+    )
+    try:
+        result = subprocess.run(
+            [exe, "--no-pager", "-R", str(repo), *args],
+            text=True,
+            errors="replace",
+            capture_output=True,
+            timeout=30,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise ValueError(f"jj {args[0]} could not complete") from None
+    if result.returncode not in allowed:
+        raise ValueError(f"jj {args[0]} failed (exit {result.returncode})")
+    return result.stdout.strip()
+
+
+def _is_colocated_jj(repo: Path) -> bool:
+    return (repo / ".jj").is_dir() and not (repo / ".jj").is_symlink()
 
 
 def _git(repo: Path, *args: str, allowed: tuple[int, ...] = (0,)) -> str:
@@ -75,6 +105,18 @@ def _observe(
     actual = _git(repo, "symbolic-ref", "--quiet", "HEAD", allowed=(0, 1)).removeprefix(
         "refs/heads/"
     )
+    colocated_jj = _is_colocated_jj(repo)
+    if colocated_jj and not actual:
+        bm_rev = _git(
+            repo,
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "refs/heads/" + branch,
+            allowed=(0, 1),
+        )
+        if bm_rev == head:
+            actual = branch
     result = {
         "schema": 1,
         "checkout": str(repo),
@@ -102,7 +144,16 @@ def _observe(
         )
     ):
         return {**result, "state": "operation-in-progress"}
-    if _git(
+    if colocated_jj:
+        jj_status = _jj(repo, "status")
+        if "The working copy has no changes." not in jj_status:
+            return {**result, "state": "dirty"}
+        empty = _jj(
+            repo, "log", "-r", "@", "--no-graph", "-T", 'if(empty, "EMPTY", "NONEMPTY")'
+        )
+        if empty != "EMPTY":
+            return {**result, "state": "dirty"}
+    elif _git(
         repo,
         "status",
         "--porcelain=v1",
@@ -181,6 +232,47 @@ def reconcile(
         if before["state"] not in {"behind", "unknown-ancestry"}:
             return before
         ref = "refs/heads/" + branch
+        if _is_colocated_jj(repo):
+            if bundle is not None:
+                raise ValueError(
+                    "Bundle fast-forward is unsupported in colocated jj checkouts"
+                )
+            _jj(repo, "git", "fetch", "--remote", "origin", "--branch", branch)
+            fetched_tip = _jj(
+                repo, "log", "-r", f"{branch}@origin", "--no-graph", "-T", "commit_id"
+            )
+            if fetched_tip != tip:
+                raise ValueError(
+                    "Fetched tip differs from the observed canonical revision"
+                )
+            if expected_url is not None:
+                _check_remote(repo, expected_url)
+            if _authority(repo, branch, None, None)[0] != tip:
+                raise ValueError("Canonical mainline moved during synchronization")
+            current_parent = _jj(
+                repo, "log", "-r", "@-", "--no-graph", "-T", "commit_id"
+            )
+            if current_parent != before["head"]:
+                raise ValueError("Checkout moved during synchronization")
+            if current_parent == fetched_tip:
+                _jj(repo, "bookmark", "set", branch, "-r", f"{branch}@origin")
+                return _observe(repo, branch, tip, authority)
+            is_ff = bool(
+                _jj(
+                    repo,
+                    "log",
+                    "-r",
+                    f"({current_parent}) & ::({fetched_tip})",
+                    "--no-graph",
+                    "-T",
+                    "commit_id",
+                )
+            )
+            if not is_ff:
+                return _observe(repo, branch, tip, authority)
+            _jj(repo, "bookmark", "set", branch, "-r", f"{branch}@origin")
+            _jj(repo, "new", branch)
+            return _observe(repo, branch, tip, authority)
         tracking = "refs/remotes/origin/" + branch
         previous_tracking = None
         if expected_url is not None:
