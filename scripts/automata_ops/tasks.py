@@ -12,11 +12,15 @@ import stat
 import uuid
 from collections.abc import Callable
 from contextlib import ExitStack, closing
+from functools import partial
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
 from . import task_contract as contract
 
+RETRYABLE = {"rejected", "refused", "retired"}
+RESUMABLE = {"preparing", "running", "unknown", "verifying", "check_error"}
 LIMIT = 1024 * 1024
 SCHEMA = """
 CREATE TABLE mission(id TEXT PRIMARY KEY, runs TEXT, plan TEXT, digest TEXT);
@@ -30,6 +34,7 @@ CREATE TABLE event(
     seq INTEGER PRIMARY KEY, task TEXT, number INTEGER, state TEXT, detail TEXT, report TEXT,
     utc TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+CREATE INDEX event_task ON event(task);
 """
 
 
@@ -71,31 +76,40 @@ def initialize(path: Path, source: Path, runs: Path, workers: set[str]) -> None:
         )
 
 
-def latest(db: sqlite3.Connection) -> dict[str, sqlite3.Row]:
-    return {
-        row["task"]: row
-        for row in db.execute(
-            "SELECT task,number,state,run_id,sha256 FROM attempt ORDER BY number"
-        )
-    }
+def latest(db: sqlite3.Connection, task_id: str) -> sqlite3.Row | None:
+    return db.execute(
+        "SELECT number,state,run_id FROM attempt "
+        "WHERE task=? ORDER BY number DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+
+
+def waiting_on(task: dict, lookup: Callable[[str], sqlite3.Row | None]) -> list[str]:
+    return [
+        dep
+        for dep in task["depends"]
+        if (row := lookup(dep)) is None or row["state"] != "accepted"
+    ]
 
 
 def board(db: sqlite3.Connection, tasks: dict) -> dict:
-    last = latest(db)
-    rows = []
-    ready = []
+    # With a unique maximum number, SQLite takes the other columns from that row.
+    last = {
+        row["task"]: row
+        for row in db.execute(
+            "SELECT task,max(number) AS number,state,run_id,sha256 "
+            "FROM attempt GROUP BY task"
+        )
+    }
+    rows, ready = [], []
     for task in sorted(tasks.values(), key=lambda t: (t["priority"], t["id"])):
         key = task["id"]
-        waiting = [
-            dep
-            for dep in task["depends"]
-            if dep not in last or last[dep]["state"] != "accepted"
-        ]
+        waiting = waiting_on(task, last.get)
         row = {k: task[k] for k in ("id", "repo", "base", "priority", "worker")}
         row.update(state="blocked" if waiting else "ready", waiting_on=waiting)
         if key in last:
-            row.update(dict(last[key]))
-            row.pop("task")
+            row.update(last[key])
+            del row["task"]
         if row["state"] == "ready":
             ready.append(key)
         rows.append(row)
@@ -103,41 +117,41 @@ def board(db: sqlite3.Connection, tasks: dict) -> dict:
 
 
 def show(db: sqlite3.Connection, task: dict) -> dict:
-    db.execute("BEGIN")
     key = task["id"]
-    attempts = []
-    for row in db.execute(
-        "SELECT task,number,run_id,scope,state,reason,inputs,sha256,receipt_sha,report "
-        "FROM attempt WHERE task=? ORDER BY number",
-        (key,),
-    ):
-        item = dict(row)
-        item["inputs"] = json.loads(item["inputs"])
+    db.execute("BEGIN")
+    with db:
+        attempts = [
+            dict(row)
+            for row in db.execute(
+                "SELECT task,number,run_id,scope,state,reason,inputs,sha256,receipt_sha,report "
+                "FROM attempt WHERE task=? ORDER BY number",
+                (key,),
+            )
+        ]
+        events = [
+            dict(row)
+            for row in db.execute(
+                "SELECT * FROM event WHERE task=? ORDER BY seq", (key,)
+            )
+        ]
+        state = attempts[-1]["state"] if attempts else "ready"
+        if not attempts and waiting_on(task, partial(latest, db)):
+            state = "blocked"
+    for attempt in attempts:
+        attempt["inputs"] = json.loads(attempt["inputs"])
+    for item in chain(attempts, events):
         if item["report"]:
             item["report"] = json.loads(item["report"])
-        attempts.append(item)
-    events = [
-        dict(r)
-        for r in db.execute("SELECT * FROM event WHERE task=? ORDER BY seq", (key,))
-    ]
-    for event in events:
-        if event["report"]:
-            event["report"] = json.loads(event["report"])
-    state = board(db, {key: task})["tasks"][0]["state"]
-    return {
-        "id": key,
-        "state": state,
-        "definition": task,
-        "attempts": attempts,
-        "events": events,
-    }
+    return dict(id=key, state=state, definition=task, attempts=attempts, events=events)
 
 
 def dependencies(db: sqlite3.Connection, task: dict) -> tuple[dict, dict]:
     artifacts, refs = {}, {}
     for dep in task["depends"]:
         row = db.execute(
-            "SELECT * FROM attempt WHERE task=? ORDER BY number DESC LIMIT 1", (dep,)
+            "SELECT state,artifact,run_id,sha256 FROM attempt "
+            "WHERE task=? ORDER BY number DESC LIMIT 1",
+            (dep,),
         ).fetchone()
         if (
             not row
@@ -190,10 +204,13 @@ class Attempt:
                 f"UPDATE attempt SET {updates} WHERE task=? AND number=?",
                 (state, *fields.values(), *self.key),
             )
-            self.db.execute(
-                "INSERT INTO event(task, number, state, detail, report) VALUES (?,?,?,?,?)",
-                (*self.key, state, detail, fields.get("report")),
-            )
+            self.event(state, detail, fields.get("report"))
+
+    def event(self, state: str, detail: str, report: str | None = None) -> None:
+        self.db.execute(
+            "INSERT INTO event(task,number,state,detail,report) VALUES (?,?,?,?,?)",
+            (*self.key, state, detail, report),
+        )
 
     def start(self, run: Path) -> str:
         self.record("running", "dispatch reserved", run_id=run.name)
@@ -227,8 +244,7 @@ class Attempt:
                 if (
                     digest(encode(receipt).encode()) != row["receipt_sha"]
                     or receipt.get("schema") != "automata.delegation/v1"
-                    or receipt.get("run_id") != row["run_id"]
-                    or receipt.get("scope") != row["scope"]
+                    or any(receipt.get(key) != row[key] for key in ("run_id", "scope"))
                     or receipt.get("worker") != self.task["worker"]
                 ):
                     raise ValueError("unmatched receipt")
@@ -270,34 +286,23 @@ def execute(
     with ExitStack() as locks:
         with db:
             db.execute("BEGIN IMMEDIATE")
-            ready = board(db, tasks)["ready"]
             key = args.id
-            if args.action == "run" and key is None:
+            if key is None:
+                ready = board(db, tasks)["ready"]
                 if not ready:
                     raise ValueError("no ready task")
                 key = ready[0]
             if key not in tasks:
                 raise ValueError("unknown task")
-            task = tasks[key]
-            last = latest(db).get(key)
+            task, last = tasks[key], latest(db, key)
             state = last["state"] if last else "pending"
-            if args.action == "run" and key not in ready:
+            if args.action == "run" and (last or waiting_on(task, partial(latest, db))):
                 raise ValueError("task is not ready")
-            if args.action == "retry" and state not in {
-                "rejected",
-                "refused",
-                "retired",
-            }:
+            if args.action == "retry" and state not in RETRYABLE:
                 raise ValueError(
                     "retry requires a rejected, refused or retired attempt"
                 )
-            if args.action == "resume" and state not in {
-                "preparing",
-                "running",
-                "unknown",
-                "verifying",
-                "check_error",
-            }:
+            if args.action == "resume" and state not in RESUMABLE:
                 raise ValueError("no resumable attempt")
             if args.action == "retire" and (
                 state != "unknown" or not last or last["run_id"] != args.run_id
@@ -314,36 +319,26 @@ def execute(
             except BlockingIOError:
                 raise ValueError("attempt still has a live owner") from None
             inputs, refs = dependencies(db, task)
-            number = last["number"] if last else 0
             fresh = args.action in {"run", "retry"}
-            if fresh:
-                number += 1
-                db.execute(
-                    "INSERT INTO attempt(task,number,scope,state,reason,inputs) VALUES (?,?,?,?,?,?)",
-                    (
-                        key,
-                        number,
-                        "mission-" + uuid.uuid4().hex,
-                        "preparing",
-                        reason,
-                        encode(refs),
-                    ),
-                )
-                db.execute(
-                    "INSERT INTO event(task,number,state,detail) VALUES (?,?,?,?)",
-                    (key, number, "preparing", reason or "claimed"),
-                )
+            number = (last["number"] if last else 0) + int(fresh)
             attempt = Attempt(db, task, number, inputs)
-            if attempt.current()["inputs"] != encode(refs):
+            expected = encode(refs)
+            if fresh:
+                scope = "mission-" + uuid.uuid4().hex
+                db.execute(
+                    "INSERT INTO attempt(task,number,scope,state,reason,inputs) "
+                    "VALUES (?,?,?,'preparing',?,?)",
+                    (key, number, scope, reason, expected),
+                )
+                attempt.event("preparing", reason or "claimed")
+            if attempt.current()["inputs"] != expected:
                 raise ValueError("changed prerequisite identity")
-        if args.action == "retire":
+        receipt = launch(attempt) if fresh else None
+        if receipt is not None and receipt["verdict"] == "refused":
+            attempt.record("refused", receipt["error"])
+        elif args.action == "retire":
             attempt.record("retired", args.reason)
         else:
-            if fresh:
-                receipt = launch(attempt)
-                if receipt["verdict"] == "refused":
-                    attempt.record("refused", receipt["error"])
-                    return show(db, task)
             attempt.reconcile(runs, args.check_timeout)
         return show(db, task)
 
@@ -378,11 +373,8 @@ def command(
                 raise ValueError("restore the original supervisor runs directory")
             data = execute(db, args, tasks, runs, launch)
             status = int(data["state"] not in {"accepted", "retired"})
-        return {
-            "mission": mission["id"],
-            "plan_sha256": mission["digest"],
-            **data,
-        }, status
+        identity = {"mission": mission["id"], "plan_sha256": mission["digest"]}
+        return {**identity, **data}, status
 
 
 def parser(root: argparse.ArgumentParser) -> None:
@@ -396,15 +388,13 @@ def parser(root: argparse.ArgumentParser) -> None:
         "plan", type=Path
     )
     actions.add_parser("board", help="show dependencies and priority order")
-    actions.add_parser("run", help="execute one ready task").add_argument(
-        "id", nargs="?"
-    )
-    actions.add_parser(
-        "resume", help="reconcile or recheck without relaunch"
-    ).add_argument("id")
-    actions.add_parser(
-        "show", help="show definition, attempts and evidence"
-    ).add_argument("id")
+    run = actions.add_parser("run", help="execute one ready task")
+    run.add_argument("id", nargs="?")
+    for name, help_text in (
+        ("resume", "reconcile or recheck without relaunch"),
+        ("show", "show definition, attempts and evidence"),
+    ):
+        actions.add_parser(name, help=help_text).add_argument("id")
     retry = actions.add_parser("retry", help="start a new attempt after review")
     retire = actions.add_parser(
         "retire", help="attest an unknown run is stopped and effects reconciled"

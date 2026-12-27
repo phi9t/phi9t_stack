@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import argparse
 import json
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
+
+from scripts.automata_ops import tasks as ledger
 
 CLI = Path(__file__).resolve().parents[1] / "scripts" / "automata.py"
 
@@ -61,6 +66,7 @@ class TaskCliTests(unittest.TestCase):
         self.env = {
             "HOME": str(self.root),
             "PATH": str(self.root),
+            "TMPDIR": str(self.root),
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         self.runs = self.root / "runs"
@@ -337,3 +343,163 @@ class TaskCliTests(unittest.TestCase):
         self.assertEqual(result["state"], "accepted")
         self.assertEqual(result["attempts"][0]["sha256"], original["sha256"])
         self.assertEqual(self.launches.read_text().splitlines(), [run_id])
+
+    def test_indexed_and_legacy_ledgers_keep_board_and_history(self):
+        self.init(
+            self.task("a"),
+            self.task("b"),
+            self.task("c", {"a": {"n": 16}, "b": {"n": 16}}, priority=0),
+            self.task("d", {"c": {}}, priority=0),
+        )
+        self.answer.write_text('{"n": 17}')
+        self.cli("run", "a", ok=False)
+        self.answer.write_text('{"n": 16}')
+        self.cli("run", "b")
+        self.cli("retry", "a", "--reason", "restored fixture")
+        board = self.cli("board")
+        a, b, c, d = (self.cli("show", key) for key in "abcd")
+        self.assertEqual(board["ready"], ["c"])
+        latest = a["attempts"][-1]
+        summary = next(row for row in board["tasks"] if row["id"] == "a")
+        for field in ("number", "state", "run_id", "sha256"):
+            self.assertEqual(summary[field], latest[field])
+        self.assertEqual(
+            [(row["id"], row["state"], row["waiting_on"]) for row in board["tasks"]],
+            [
+                ("c", "ready", []),
+                ("d", "blocked", ["c"]),
+                ("a", "accepted", []),
+                ("b", "accepted", []),
+            ],
+        )
+        self.assertEqual((c["state"], d["state"]), ("ready", "blocked"))
+        self.assertEqual([row["number"] for row in a["attempts"]], [1, 2])
+        for attempt in a["attempts"]:
+            self.assertEqual(attempt["inputs"], {})
+            events = [e for e in a["events"] if e["number"] == attempt["number"]]
+            self.assertEqual(
+                [e["state"] for e in events],
+                ["preparing", "running", "running", "verifying", attempt["state"]],
+            )
+            self.assertEqual(events[-1]["report"], attempt["report"])
+        seq = [event["seq"] for event in a["events"]]
+        self.assertEqual(seq, sorted(set(seq)))
+        self.assertLess(seq[4], b["events"][0]["seq"])
+        self.assertLess(b["events"][-1]["seq"], seq[5])
+        db_path = self.root / "tasks.sqlite3"
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                if legacy:
+                    with closing(sqlite3.connect(db_path)) as db:
+                        db.execute("DROP INDEX event_task")
+                original = db_path.read_bytes()
+                with closing(
+                    sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
+                ) as db:
+                    db.row_factory = sqlite3.Row
+                    definitions = {
+                        view["id"]: view["definition"] for view in (a, b, c, d)
+                    }
+                    self.assertEqual(
+                        ledger.board(db, definitions),
+                        {key: board[key] for key in ("tasks", "ready")},
+                    )
+                    for view in (a, b, c, d):
+                        self.assertEqual(
+                            ledger.show(db, view["definition"]),
+                            {
+                                key: value
+                                for key, value in view.items()
+                                if key not in {"mission", "plan_sha256"}
+                            },
+                        )
+                self.assertEqual(db_path.read_bytes(), original)
+        # Claiming and recording history on a legacy ledger is not a migration either.
+        result = self.cli("run", "c")
+        self.assertEqual(result["state"], "accepted")
+        self.assertEqual(set(result["attempts"][0]["inputs"]), {"a", "b"})
+        with closing(sqlite3.connect(db_path)) as db:
+            self.assertEqual(db.execute("PRAGMA index_list(event)").fetchall(), [])
+
+    def test_show_and_explicit_claim_do_not_scan_unrelated_history(self):
+        self.init(self.task("a"), self.task("b", {"a": {"n": 16}}), self.task("other"))
+        self.cli("run", "a")
+        db_path = self.root / "tasks.sqlite3"
+        with closing(sqlite3.connect(db_path)) as db:
+            db.row_factory = sqlite3.Row
+            definitions = {
+                task["id"]: task
+                for task in json.loads(
+                    db.execute("SELECT plan FROM mission").fetchone()[0]
+                )
+            }
+            first = ledger.show(db, definitions["b"])
+            self.assertEqual(first["state"], "ready")
+            with db:
+                db.executemany(
+                    "INSERT INTO attempt(task,number,state) VALUES ('other',?,'rejected')",
+                    ((number,) for number in range(1, 5001)),
+                )
+                db.execute(
+                    "INSERT INTO event(task,number,state) SELECT task,number,state "
+                    "FROM attempt WHERE task='other'"
+                )
+            # Count SQLite work rather than time. The budget allows indexed lookups,
+            # writes and reporting but not traversal of thousands of unrelated rows.
+            steps = []
+
+            def budget():
+                steps.append(1)
+                return len(steps) > 10
+
+            db.set_progress_handler(budget, 100)
+            self.assertEqual(ledger.show(db, definitions["b"]), first)
+            db.set_progress_handler(None, 0)
+            db.execute("DROP INDEX event_task")
+            db.execute("DELETE FROM event WHERE task='other'")
+            db.commit()
+            steps.clear()
+            db.set_progress_handler(budget, 100)
+            args = argparse.Namespace(db=db_path, action="run", id="b", check_timeout=1)
+            result = ledger.execute(
+                db,
+                args,
+                definitions,
+                self.runs,
+                lambda attempt: {"verdict": "refused", "error": "fixture refusal"},
+            )
+            self.assertEqual(result["state"], "refused")
+            self.assertEqual(
+                [e["state"] for e in result["events"]], ["preparing", "refused"]
+            )
+
+    def test_changed_claim_never_launches_or_leaves_an_event(self):
+        self.init(self.task("a"))
+        path = self.root / "tasks.sqlite3"
+        with closing(sqlite3.connect(path)) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript("""
+                CREATE TEMP TRIGGER substitute AFTER INSERT ON attempt
+                BEGIN
+                    UPDATE attempt SET inputs='{"changed":true}'
+                    WHERE task=NEW.task AND number=NEW.number;
+                END;
+            """)
+            args = argparse.Namespace(db=path, action="run", id=None)
+            with self.assertRaisesRegex(ValueError, "changed prerequisite identity"):
+                ledger.execute(
+                    db,
+                    args,
+                    {"a": self.task("a")},
+                    self.runs,
+                    lambda attempt: self.fail("launched changed claim"),
+                )
+            self.assertIsNone(db.execute("SELECT 1 FROM attempt").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM event").fetchone())
+
+    def test_nested_read_does_not_roll_back_callers_transaction(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("BEGIN")
+            with self.assertRaisesRegex(sqlite3.OperationalError, "transaction"):
+                ledger.show(db, self.task("a"))
+            self.assertTrue(db.in_transaction)

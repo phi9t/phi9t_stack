@@ -113,6 +113,11 @@ input run IDs and digests, result digest and chronological events. A worker
 run ID differs from the mission ID and from a logical task ID. Use
 `"$AUTOMATA" inspect "$RUN_ID" --json` for that exact run.
 
+`show ID` reads attempts for that task and checks its direct prerequisites
+when no attempt exists. New ledgers index events by task. Existing ledgers
+still work without a schema upgrade; their event lookup scans the event table.
+Neither `show` nor `board` changes the ledger.
+
 | Observation | Action |
 | --- | --- |
 | Live owner | Wait. A second dispatch or recovery must refuse. |

@@ -1,0 +1,29 @@
+#+title: Scope Automata ledger reads to the selected task
+#+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
+
+* ACTIVE Scope Automata ledger reads
+:PROPERTIES:
+:OWNER: ledger task
+:END:
+** Outcome
+Keep full history, reports and atomic claims while removing global history
+reads from task inspection and explicit claims.
+
+** Decisions
+- Reuse the attempt primary key for the latest state and task history.
+- Index events for new ledgers; never upgrade old ledgers on access.
+- Use the same prerequisite readiness rule for inspection and selection.
+
+** Tasks
+*** DONE Scope ledger queries and cover both schemas
+- Verify board and history parity, read-only access and bounded SQLite work
+  without changing the receipt or lock protocol.
+
+*** ACTIVE Verify input binding and read transaction ownership
+- A changed claim must abort before launch and leave no event.
+- A nested inspection must preserve the caller's open transaction.
+- Compare board run identity, digest and attempt number after retry.
+- Check code size and paired read, scheduling and storage costs.
+
+** Resume
+- Next: Benchmark, source gates and integration. Owner: controller.
