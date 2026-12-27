@@ -62,3 +62,31 @@ ShellCheck, vendor and package checks passed. The selected suite passed
 179 tests with no skips. The raw Git fixture restriction still applies.
 The integration owner should use =vig-056-profile= against the current
 local mainline and rerun the full gate before landing.
+
+** Local rebase onto 689fd86f
+:PROPERTIES:
+:OWNER: VIG-056 integration
+:END:
+The four profile changes rebased without conflicts onto local main
+=689fd86fcdd6a553966a1edd53039a7de03dce32=. The prior candidate remains
+at =vig-056-profile-pre-689fd86f=. The tested =vig-056-profile= tip is
+=e841759f68821221c152261358a25aa9680d4685=. All 378 tracked files
+matched the pin. Keep this evidence separate from the tested candidate.
+
+Formatting, lint, typing, ShellCheck, vendor and package checks passed.
+Of 256 stock tests, 198 passed directly and two through the authorized
+worker. These include the 17 protocol and 21 task tests. All 23 installer
+tests passed on rerun with the expected file modes in private scratch.
+After the combined run timed out, the four process tests passed in a
+separate run. All four worker models passed.
+
+*** BLOCKED Complete the stock verification gate
+:PROPERTIES:
+:OWNER: VIG-056 integration
+:END:
+The user requires jj for every fixture. The outstanding 56 cases exercise
+landing, mainline, release, vendor sync and history checks with raw Git
+writes. Keep local main unchanged. The repository owner needs to support
+these cases under the jj restriction with full behavioral coverage.
+Run the complete =./scripts/verify.sh= on the current candidate before
+any fast-forward and repeat verification if the base or candidate moves.
