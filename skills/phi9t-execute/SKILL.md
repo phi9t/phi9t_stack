@@ -15,10 +15,11 @@ change, keep one owner. Split when independent context, authority or
 parallel work justifies the handoff cost.
 
 The planner owns the objective, evidence, architecture and acceptance contract.
-Delegate scoped read-only scout missions and revise the plan against findings.
+Use read-only scouts for independent uncertainties. Revise the plan against findings.
 The executor owns decomposition, dependencies, dispatch, reconciliation,
 integration and acceptance. Workers own scoped implementation and behavioral
-evidence. Scout is a worker mode. Separate these responsibilities even when one operator covers multiple roles.
+evidence. Scout is a worker mode. One operator may cover several roles.
+Keep the acceptance decision independent of worker claims.
 
 Use [collaboration](../phi9t/references/collaboration.md) and
 [workspace hygiene](../phi9t/references/workspaces.md). Preserve the repository's

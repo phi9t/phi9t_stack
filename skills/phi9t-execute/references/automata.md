@@ -41,7 +41,22 @@ Only an operator who established that the exact unknown run stopped and all
 effects are reconciled may attest retirement with its run ID and reason.
 An unknown attempt is ineligible for retry. Only a rejected, refused or
 retired attempt is retryable after review. Retirement never accepts work or
-starts a worker. A retry creates a new attempt. Respect dispatch cutoffs and remaining verification time.
+starts a worker. A retry creates a new attempt.
+
+## Start one ready task
+
+Only for an authorized dispatch, refresh the board. Check the named task
+is still ready, the assigned checkout is free, the prerequisites and pins
+match and there is time to finish verification before the cutoff. Set
+`ID` to that specific task. Omitting it can select different work.
+
+```sh
+"$AUTOMATA" task --db "$DB" run "$ID"
+```
+
+Check `show` and the exact receipt even after an error. A refused claim
+or lost response calls for a fresh observation. Never loop over `run`
+until it succeeds.
 
 ## Define new work
 
