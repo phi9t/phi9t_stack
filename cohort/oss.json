@@ -131,6 +131,14 @@
       "url": "git@github.com:phi9t/dsrv.git"
     },
     {
+      "name": "glamour",
+      "boundary": "oss",
+      "group": "serving",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/glamour.git"
+    },
+    {
       "name": "hyvr",
       "boundary": "oss",
       "group": "research",

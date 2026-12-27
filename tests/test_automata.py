@@ -1745,7 +1745,8 @@ sys.exit(automata.main())
         self.assertEqual(len(names), len(set(names)))
         self.assertIn("pattern-engine", names)
         self.assertIn("joint-dispatch", names)
-        self.assertEqual(len(names), 25)
+        self.assertIn("glamour", names)
+        self.assertEqual(len(names), 26)
 
     def test_audit_fails_on_unsynced_bookmark_and_wrong_origin_url(self):
         bare = _make_local_origin(self.tmp, "strict_repo", "main", env=self.env)
