@@ -22,8 +22,26 @@ package validation passed. An authorized worker verified the real catalog
 and all six pinned mirror folders with offline hydrate. The profile
 selects checkouts without installing the models or the language.
 
+** Local integration
+The integration owner rebased the two profile commits onto
+=f215801681155fa8ae3d4d1c291bf29c5149c492=. The observed upstream
+main matched that base. The original input is
+=018c42b300e1dcab38ef064b17c7e084bff0f965=. The merged verification
+table retains both worker journeys and names the profile test.
+
+At =58ff45e2643f137687563b15d8916cfb394de5c6= all 17 protocol tests,
+Ruff checks, typing, ShellCheck, vendor and package checks passed.
+The two worker observation tests passed with the task language checkout.
+Both models terminated across 45 and 23 reachable states respectively.
+These checks cover the selector and the preserved worker behavior.
+
 ** Resume
-The integration owner holds this local profile for review. Full verification
-includes fixtures that mutate Git directly. The host requires colocated jj
-for mutations. Use a compliant fixture path before mainline integration.
-No remote or installed catalog was changed.
+:PROPERTIES:
+:OWNER: VIG-056 integration
+:END:
+The user requested local integration. The =vig-056-profile= bookmark
+selects the rebased candidate. Run =./scripts/verify.sh= in a context
+that permits the stock tests to create their disposable Git fixtures.
+The current workspace requires colocated jj for repository changes.
+If the full gate passes, recheck the base and fast-forward local main.
+Refresh the checks if either tip moves. Keep publication separate.
