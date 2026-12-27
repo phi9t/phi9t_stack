@@ -172,6 +172,12 @@ CLI after every ledger prefix and exercises the supervisor with synthetic
 local executables. It requires no credentials or deployed worker. The
 runtime has no Vignette dependency.
 
+[CohortHandoff](../models/automata/handoff.py) checks the receipt for a
+finished worker with an intact Estate. [The audit comparison](../model_tests/test_cohort_handoff.py)
+holds the outer exit at zero. Only a valid result with inner exit zero
+succeeds. Malformed JSON fails, and a valid failed audit still returns
+its rows with a failed receipt.
+
 ## Provider inputs
 
 ### `automata.provider/v1`

@@ -14,6 +14,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.cohort import audit_result, write_worker
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLI = REPO_ROOT / "scripts" / "automata.py"
 
@@ -153,16 +155,7 @@ class AutomataCliTests(unittest.TestCase):
         tools = self.tmp / "workers"
         tools.mkdir(exist_ok=True)
         worker = tools / self.WORKER
-        worker.write_text(
-            f"#!{sys.executable}\n"
-            "import json, os, shlex, sys, subprocess\n"
-            "from pathlib import Path\n"
-            "command = sys.argv[-1].splitlines()[-1]\n"
-            "assert Path.cwd() == Path(os.environ['AUTOMATA_ESTATE_ROOT'])\n"
-            "args = shlex.split(command.split(' > ')[0])\n"
-            "out = Path(shlex.split(command.split(' > ')[1].split(';')[0])[0])\n" + body
-        )
-        worker.chmod(0o700)
+        write_worker(worker, body)
         self.env["PATH"] = str(tools) + os.pathsep + self.env["PATH"]
 
     def _worker_result(self, payload, inner=0, outer=0):
@@ -996,27 +989,8 @@ print("done")
         self.assertEqual(json.loads(result.stdout)["providers"][0]["name"], "sample")
 
     def test_delegated_handoff_and_exit_validation(self):
-        row = {
-            "name": "sample",
-            "group": "group",
-            "boundary": "private",
-            "ok": True,
-            "checks": {
-                "colocated": True,
-                "jj_clean": True,
-                "bookmark_state": "synced",
-                "head": "abc",
-            },
-            "errors": [],
-        }
-        good = {
-            "schema": "automata.audit/v1",
-            "worker": self.WORKER,
-            "count": 1,
-            "ok": True,
-            "boundary": "private",
-            "results": [row],
-        }
+        good = audit_result(self.WORKER)
+        row = good["results"][0]
         args = ("audit", "sample", "--boundary", "private", "--via", self.WORKER)
         victim = self.tmp / "victim"
         victim.write_text(json.dumps(good))
@@ -1071,7 +1045,7 @@ print("done")
                 )
         self._worker(f"print({json.dumps(good)!r})\n")
         self.assertEqual(self._cli(*args).returncode, 1)
-        failed = {**good, "ok": False, "results": [{**row, "ok": False}]}
+        failed = audit_result(self.WORKER, ok=False)
         self._worker_result(failed, inner=1)
         result = self._cli(*args)
         self.assertEqual(result.returncode, 1, result.stderr)
