@@ -676,6 +676,58 @@ with ExitStack() as stack:
         }
         self.assertFalse(checks["private_doctor_delegated"])
 
+    def test_worker_cannot_substitute_a_fresh_artifact_directory(self):
+        worker = self.tmp / self.WORKER
+        worker.write_text(
+            f"#!{sys.executable}\n"
+            "from pathlib import Path\n"
+            "p = Path('artifacts')\n"
+            "p.rename('original')\n"
+            "p.mkdir(mode=0o700)\n"
+            "print('unverified output')\n"
+        )
+        worker.chmod(0o700)
+        self.env["PATH"] = str(self.tmp) + os.pathsep + self.env["PATH"]
+        result = self._cli("delegate", "--worker", self.WORKER, "--json", "--", "probe")
+        self.assertEqual(result.returncode, 1)
+        receipt = json.loads(result.stdout)
+        self.assertFalse(receipt["ok"])
+        self.assertEqual(receipt["verdict"], "estate_invalid")
+        self.assertNotIn("unverified output", result.stdout)
+        self.assertEqual(
+            json.loads(self._cli("runs", "--json").stdout)["runs"][0]["verdict"],
+            "estate_invalid",
+        )
+
+    def test_unfinished_launch_is_unknown_until_matching_finish(self):
+        self.env["CODEX_THREAD_ID"] = "mine"
+        self.runs_dir.mkdir(exist_ok=True)
+        ledger = self.runs_dir / "ledger.jsonl"
+        start = dict(
+            event="started",
+            run_id="a",
+            worker=self.WORKER,
+            thread_sha256=hashlib.sha256(b"mine").hexdigest(),
+        )
+        other = dict(
+            start, run_id="b", thread_sha256=hashlib.sha256(b"other").hexdigest()
+        )
+        ledger.write_text(json.dumps(start) + "\n" + json.dumps(other) + "\n")
+        self.assertEqual(json.loads(self._cli("runs", "--json").stdout)["runs"], [])
+
+        def rows():
+            res = self._cli(
+                "runs", "--include-incomplete", "--current-thread", "--json"
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            return json.loads(res.stdout)["runs"]
+
+        self.assertEqual(rows(), [dict(start, verdict="unknown")])
+        finish = dict(start, event="finished", verdict="ok")
+        with ledger.open("a") as f:
+            print(json.dumps(finish), file=f)
+        self.assertEqual(rows(), [finish])
+
     def test_private_worker_estates(self):
         worker = self.tmp / self.WORKER
         worker.write_text(

@@ -1,0 +1,12 @@
+#+title: Supervised worker Estates
+#+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
+* ACTIVE Worker execution contract
+** Decisions
+Keep the Vignette declaration with Automata. Use offline worker observations
+to compare receipts, isolation and visibility against bounded histories.
+** Tasks
+*** ACTIVE Codex — record counterexamples, implement and check the CLI
+Verify thread attribution, refused admission, successful and failed workers,
+interrupted publication and replacement of the original Estate.
+** Resume
+Use the estate-model workspace on local main. Keep private runs outside VCS.

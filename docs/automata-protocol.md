@@ -94,7 +94,7 @@ with `--via`. Supply absolute paths to authorized inputs. For example,
 ```sh
 automata delegate --worker paimodex --scope launch-check --json -- \
   'Check your working directory against AUTOMATA_ESTATE_ROOT. Return only a boolean.'
-automata runs --current-thread --json
+automata runs --current-thread --include-incomplete --json
 automata inspect RUN_ID --json
 ```
 
@@ -116,6 +116,48 @@ run ID respectively. Hash the corresponding trajectory IDs without a
 newline to join them. Missing fields mean unknown ancestry. The thread
 filter selects completed runs before applying the limit and refuses
 without a thread ID. Keep raw streams and artifacts private.
+
+### Recover an incomplete observation
+
+By default `runs` shows finished entries. Add `--include-incomplete` to
+include starts without a matching finish. Each has `event=started` and
+`verdict=unknown`. The view pairs records by run ID and the thread and
+call digests, in order of the latest event for each attempt. A missing
+finish can mean a running worker, an interrupted supervisor or a receipt
+written before a crash. Check `inspect RUN_ID --json` for a receipt before
+deciding what to do. A query never retries work.
+
+The supervisor pins the Estate and its four immediate directories with
+open handles. Before accepting output it checks identity and mode 0700.
+A missing, replaced or permission-changed directory yields
+`estate_invalid` even if the process exited zero. Keep the original
+evidence for investigation. These checks observe directory identity at
+handoff. They cannot establish continuous write confinement, file content
+integrity, absence of surviving children or completion of downstream effects.
+
+### Verify the execution contract
+
+From the stack checkout, supply an explicit trusted Vignette checkout.
+Use an owned temporary directory and the pinned development environment.
+The offline check needs a uv-managed Python 3.13 or later. See the
+[observed checks](evidence/2026-12-26-worker-model.md).
+
+```sh
+./scripts/verify-worker-estates.sh /absolute/path/to/vignette
+```
+
+[WorkerEstate](../models/automata/worker.py) follows one attempt through
+admission, recording the start, observing the worker, publishing the
+receipt and appending the finish. An interruption can end the history
+at any of the three steps after the start. The three-step bound counts
+model transitions and says nothing about elapsed time.
+
+[ThreadView](../models/automata/lineage.py) follows two runs with distinct
+IDs. It explores all legal event orders with either shared or separate
+threads. [The comparison](../model_tests/test_worker_estate.py) checks the
+CLI after every ledger prefix and exercises the supervisor with synthetic
+local executables. It requires no credentials or deployed worker. The
+runtime has no Vignette dependency.
 
 ## Provider inputs
 

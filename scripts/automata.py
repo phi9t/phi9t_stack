@@ -18,6 +18,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from functools import cached_property
@@ -1016,10 +1017,37 @@ def _write_receipt_artifacts(run_dir: Path, receipt: dict[str, Any]) -> None:
     )
 
 
+_ESTATE_CHILDREN = ("tmp", "cache", "state", "artifacts")
+
+
+def _pin_estate(root: Path, stack: ExitStack) -> dict[Path, int]:
+    # Open handles keep deleted directory identities from being recycled.
+    handles = {}
+    for path in (root, *(root / name for name in _ESTATE_CHILDREN)):
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        stack.callback(os.close, fd)
+        handles[path] = fd
+    return handles
+
+
+def _estate_intact(handles: dict[Path, int]) -> bool:
+    try:
+        for path, fd in handles.items():
+            current = path.lstat()
+            if (
+                not os.path.samestat(current, os.fstat(fd))
+                or stat.S_IMODE(current.st_mode) != 0o700
+            ):
+                return False
+    except OSError:
+        return False
+    return True
+
+
 def _worker_estate(run_dir: Path) -> tuple[Path, dict[str, str], dict[str, str]]:
     root = run_dir / "estate"
     root.mkdir(mode=0o700)
-    for name in ("tmp", "cache", "state", "artifacts"):
+    for name in _ESTATE_CHILDREN:
         (root / name).mkdir(mode=0o700)
     # The authorized wrapper selects its own identity and credential home.
     keys = (
@@ -1140,74 +1168,83 @@ def _run_supervised_delegation(
         },
     )
 
-    t0 = time.monotonic()
-    timed_out = False
-    raw_out = ""
-    raw_err = ""
-    exit_code = -1
-    try:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
-            cwd=root,
-            env=worker_env,
-            umask=0o077,
-            start_new_session=True,
-        )
+    with ExitStack() as stack:
+        handles = _pin_estate(root, stack)
+        t0 = time.monotonic()
+        timed_out = False
+        raw_out = ""
+        raw_err = ""
+        exit_code = -1
         try:
-            raw_out, raw_err = proc.communicate(timeout=timeout)
-            exit_code = proc.returncode
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(proc.pid, sig)
-                except ProcessLookupError:
-                    pass
-                try:
-                    raw_out, raw_err = proc.communicate(timeout=5)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
-            exit_code = 124
-    except OSError:
-        raw_err = "worker launch failed"
-
-    duration_s = round(time.monotonic() - t0, 2)
-    if not os.path.samestat(run_identity, run_dir.lstat()):
-        raise protocol.ContainmentError("run_id", "run directory was replaced")
-    _atomic_write(run_dir / "raw.out", raw_out, mode=0o600)
-    _atomic_write(run_dir / "raw.err", raw_err, mode=0o600)
-
-    sanitized, leak_flags = _sanitize_text(raw_out)
-    sanitized_summary = _extract_final_output(sanitized)
-    leak_flags.extend(scope_flags + model_flags)
-    verify_exit: int | None = None
-    verify_output = ""
-    if verify_cmd and not timed_out and exit_code == 0:
-        try:
-            vp = subprocess.run(
-                verify_cmd,
-                shell=True,
-                capture_output=True,
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
                 errors="replace",
-                timeout=120,
-                env=_base_env(),
+                cwd=root,
+                env=worker_env,
+                umask=0o077,
+                start_new_session=True,
             )
-            verify_exit = vp.returncode
-            sanitized, vflags = _sanitize_text((vp.stdout + "\n" + vp.stderr).strip())
-            verify_output = sanitized[:1000]
-            leak_flags.extend(vflags)
-        except (subprocess.TimeoutExpired, OSError):
-            verify_exit = 124
-            verify_output = "verifier did not complete"
+            try:
+                raw_out, raw_err = proc.communicate(timeout=timeout)
+                exit_code = proc.returncode
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(proc.pid, sig)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        raw_out, raw_err = proc.communicate(timeout=5)
+                        break
+                    except subprocess.TimeoutExpired:
+                        continue
+                exit_code = 124
+        except OSError:
+            raw_err = "worker launch failed"
 
-    if timed_out:
+        duration_s = round(time.monotonic() - t0, 2)
+        if not os.path.samestat(run_identity, run_dir.lstat()):
+            raise protocol.ContainmentError("run_id", "run directory was replaced")
+        _atomic_write(run_dir / "raw.out", raw_out, mode=0o600)
+        _atomic_write(run_dir / "raw.err", raw_err, mode=0o600)
+
+        sanitized, leak_flags = _sanitize_text(raw_out)
+        sanitized_summary = _extract_final_output(sanitized)
+        leak_flags.extend(scope_flags + model_flags)
+        verify_exit: int | None = None
+        verify_output = ""
+        if verify_cmd and not timed_out and exit_code == 0 and _estate_intact(handles):
+            try:
+                vp = subprocess.run(
+                    verify_cmd,
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                    errors="replace",
+                    timeout=120,
+                    env=_base_env(),
+                )
+                verify_exit = vp.returncode
+                sanitized, vflags = _sanitize_text(
+                    (vp.stdout + "\n" + vp.stderr).strip()
+                )
+                verify_output = sanitized[:1000]
+                leak_flags.extend(vflags)
+            except (subprocess.TimeoutExpired, OSError):
+                verify_exit = 124
+                verify_output = "verifier did not complete"
+
+        intact = _estate_intact(handles)
+
+    if not intact:
+        verdict = "estate_invalid"
+        sanitized_summary = "Worker Estate changed during execution"
+    elif timed_out:
         verdict = "timeout"
     elif exit_code != 0:
         verdict = "failed"
@@ -1237,7 +1274,7 @@ def _run_supervised_delegation(
         "run_dir": str(run_dir),
         "sanitized_summary": sanitized_summary,
     }
-    if accept_result is not None:
+    if accept_result is not None and intact:
         try:
             accept_result(run_dir, receipt)
         except (OSError, ValueError, RecursionError):
@@ -2717,16 +2754,23 @@ def cmd_runs(args: argparse.Namespace) -> int:
         else:
             print("no supervised runs recorded yet")
         return 0
-    finished: list[dict[str, Any]] = []
+    rows: dict[tuple[str, str | None, str | None], dict[str, Any]] = {}
     for line in ledger.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         ev = json.loads(line)
-        if ev.get("event") == "finished" and (
-            thread is None or ev.get("thread_sha256") == thread
-        ):
-            finished.append(ev)
-    items = finished[-args.last :] if args.last > 0 else finished
+        if thread is not None and ev.get("thread_sha256") != thread:
+            continue
+        key = (ev["run_id"], ev.get("thread_sha256"), ev.get("call_sha256"))
+        if ev.get("event") == "finished":
+            # Move this entry to its completion position in the ledger.
+            rows.pop(key, None)
+            rows[key] = ev
+        elif args.include_incomplete and ev.get("event") == "started":
+            rows.setdefault(key, dict(ev, verdict="unknown"))
+    items = list(rows.values())
+    if args.last > 0:
+        items = items[-args.last :]
     if args.json:
         print(json.dumps({"schema": "automata.runs/v1", "runs": items}, indent=2))
     else:
@@ -3049,6 +3093,11 @@ def main() -> int:
         "--current-thread",
         action="store_true",
         help="Only runs launched by this Codex thread",
+    )
+    p_runs.add_argument(
+        "--include-incomplete",
+        action="store_true",
+        help="Show starts without a matching finish as unknown",
     )
     p_runs.add_argument("--last", type=int, default=20, help="Max recent runs to show")
     p_runs.add_argument("--json", action="store_true")
