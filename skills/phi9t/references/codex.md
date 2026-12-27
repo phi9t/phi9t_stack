@@ -1,5 +1,7 @@
 # Codex adapter
 
+For long-running work, see [Persistent mode and recovery](codex-persistent.md).
+
 Use the tools exposed in the current session. Prefer built-in file edits,
 managed worktrees, connectors and native agent coordination where available.
 Inspect repository instructions before changes. Use the configured model and

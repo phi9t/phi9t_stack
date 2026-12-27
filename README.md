@@ -54,6 +54,15 @@ builds and runs a bounded probe with retained inputs, outputs and a verdict.
 Measured findings return to the canonical research or design note. Use either
 method directly; a small task does not need a mandatory research phase.
 
+The [engineering task ledger report](skills/phi9t/references/task-ledgers.md)
+examines how to recover uncertain work and verify completion. Its
+[annotated sources](skills/phi9t/references/task-ledger-sources.md) cover
+18 OpenAI and Anthropic publications. The
+[Harp comparison](skills/phi9t/references/harp-collaboration.md) traces
+Corenius into Harp and identifies where the controllers overlap.
+[Long-horizon engineering](skills/phi9t/references/long-horizon.md) covers
+task design, recovery and adversarial evaluation. The [Codex Persistent mode study](skills/phi9t/references/codex-persistent.md) traces the client and API and tests the local executor.
+
 For mainline integration, `phi9t-land` includes an optional
 [local landing CLI](skills/phi9t-land/references/local-lane.md). Both direct and
 queued work share a repository lock, pinned candidate/check identities and

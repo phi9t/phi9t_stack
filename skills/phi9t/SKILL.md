@@ -57,6 +57,7 @@ in their own result. Return measured findings to the research or design owner.
 - **Continuation.** Keep purpose, candidate, dirty work, evidence, open
   questions and the next owner in the existing task record. Update it when the
   user steers the task. For Git-backed handoffs use the [Org plan lifecycle](references/org-plans.md).
+  For task ledger design and evaluation, see the [research report](references/task-ledgers.md).
   Preserve state beyond the execution instance. Reconcile uncertain effects before retry.
 - **Collaboration.** For handoffs and delegated work use [collaboration](references/collaboration.md).
   Delegate within session authority, use model defaults and check the combined result.

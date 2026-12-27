@@ -24,3 +24,6 @@ to the planner. Never silently change acceptance criteria.
 For a Codex-only pilot, use the [local controller](references/controller.md).
 Use the [local Temporal backend](references/temporal.md) when the mission
 must resume across process restarts. Both paths use the same task ledger.
+
+For a design review involving Harp, consult the
+[collaboration comparison](../phi9t/references/harp-collaboration.md).
