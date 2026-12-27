@@ -1,0 +1,32 @@
+#+title: Automata task execution
+#+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
+
+* ACTIVE Run a reviewed task graph across assigned Automata repos
+:PROPERTIES:
+:OWNER: stack integration
+:END:
+** Outcome
+A new operator can identify eligible work, dispatch it exactly once per
+claim and explain acceptance from independent checks on frozen inputs.
+** Decisions
+- Use one operator-approved plan per local SQLite ledger. The existing
+  Automata supervisor remains the sole launcher and owner of Estates.
+- Preserve uncertain launches for exact receipt reconciliation. Limit
+  fresh attempts to explicit retries. No automatic merge or publication.
+** Tasks
+*** ACTIVE Define executable contracts
+- Owner: contracts. Reject ambiguous plans and failed or invalid evidence.
+*** ACTIVE Schedule and recover
+- Owner: stack integration. Verify contention, stale evidence, interruption,
+  refusal, dependency release and retry history across fresh processes.
+*** ACTIVE Exercise the public interface
+- Owner: CLI tests. Verify supervisor behavior with disposable workers.
+*** ACTIVE Author a two-repo task
+- Owner: recipe. Reject plausible wrong answers and score the evidence.
+*** TODO Qualify and land
+- Blocked by: Schedule and recover, Define executable contracts,
+  Exercise the public interface, Author a two-repo task.
+- Owner: stack integration. Run source and Estate gates and a supervised trial.
+** Resume
+- Next: Integrate the task CLI, contracts and tests. Owner: stack integration.
+- Keep runtime databases and raw streams private. Record findings in docs/evidence.
