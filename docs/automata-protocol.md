@@ -133,9 +133,14 @@ written before a crash. Check `inspect RUN_ID --json` for a receipt before
 deciding what to do. A query never retries work.
 
 `inspect RUN_ID --json` returns a published receipt first, even if the
-receipt records failure or `run.json` still says `running`. If no receipt
-exists but a matching `automata.run/v1` start records a worker and status
-`running`, `inspect` exits nonzero and writes only this JSON to stderr:
+receipt records failure or `run.json` still says `running`. The supervisor
+publishes the receipt before replacing `run.json` with terminal metadata.
+If the first receipt read misses and `inspect` then sees matching terminal
+metadata, it checks for the receipt once more in the same open directory.
+Terminal metadata alone is not a receipt and is refused if the second read
+also misses. If no receipt is seen but a matching `automata.run/v1` start
+records a worker and status `running`, `inspect` exits nonzero and writes
+only this JSON to stderr:
 
 ```json
 {"schema":"automata.error/v1","error":"receipt_pending","state":"unknown","run_id":"RUN_ID"}

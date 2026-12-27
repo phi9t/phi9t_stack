@@ -2889,25 +2889,40 @@ def _read_inspect_record(directory: int, name: str, field: str) -> object:
         raise protocol.SchemaError(field, "invalid JSON document") from None
 
 
-def _inspect_without_receipt(run_id: str, directory: int | None = None) -> int:
+def _inspect_without_receipt(run_id: str, *, pending: bool = False) -> int:
     error = {"schema": "automata.error/v1", "error": "run_not_found", "run_id": run_id}
-    if directory is not None:
-        try:
-            start = _read_inspect_record(directory, "run.json", "run.json")
-        except FileNotFoundError:
-            pass
-        else:
-            if (
-                not isinstance(start, dict)
-                or start.get("schema") != "automata.run/v1"
-                or start.get("run_id") != run_id
-                or start.get("status") != "running"
-            ):
-                raise protocol.SchemaError("run.json", "invalid running start record")
-            protocol.validate_identifier(start.get("worker"), "worker")
-            error.update(error="receipt_pending", state="unknown")
+    if pending:
+        error.update(error="receipt_pending", state="unknown")
     print(json.dumps(error), file=sys.stderr)
     return 1
+
+
+def _read_inspect_observation(directory: int, run_id: str) -> tuple[str, object]:
+    try:
+        return "receipt", _read_inspect_record(directory, "receipt.json", "receipt")
+    except FileNotFoundError:
+        pass
+    try:
+        metadata = _read_inspect_record(directory, "run.json", "run.json")
+    except FileNotFoundError:
+        return "missing", None
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("schema") != "automata.run/v1"
+        or metadata.get("run_id") != run_id
+    ):
+        raise protocol.SchemaError("run.json", "invalid running start record")
+    status = metadata.get("status")
+    if status == "running":
+        protocol.validate_identifier(metadata.get("worker"), "worker")
+        return "pending", None
+    if status in ("ok", "failed", "timeout", "verify_failed", "estate_invalid"):
+        # Terminal metadata is written after the receipt, which may have just appeared.
+        try:
+            return "receipt", _read_inspect_record(directory, "receipt.json", "receipt")
+        except FileNotFoundError:
+            pass
+    raise protocol.SchemaError("run.json", "invalid running start record")
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
@@ -2925,10 +2940,9 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             return _inspect_without_receipt(run_id)
         except ValueError:
             raise protocol.ContainmentError("run_id", "unsafe run directory") from None
-        try:
-            data = _read_inspect_record(directory, "receipt.json", "receipt")
-        except FileNotFoundError:
-            return _inspect_without_receipt(run_id, directory)
+        observation, data = _read_inspect_observation(directory, run_id)
+    if observation != "receipt":
+        return _inspect_without_receipt(run_id, pending=observation == "pending")
     if (
         not isinstance(data, dict)
         or data.get("run_id") != run_id

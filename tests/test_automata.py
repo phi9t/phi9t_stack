@@ -928,6 +928,70 @@ print("done")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["verdict"], "failed")
 
+    def test_inspect_observes_receipt_published_after_initial_miss(self):
+        run_id = "offline-publication"
+        run = self.runs_dir / run_id
+        run.mkdir(parents=True)
+        start = {
+            "schema": "automata.run/v1",
+            "run_id": run_id,
+            "worker": self.WORKER,
+            "status": "running",
+            "prompt_preview": "private-start-preview",
+        }
+        metadata = run / "run.json"
+        metadata.write_text(json.dumps(start))
+        receipt = {
+            "schema": "automata.delegation/v1",
+            "run_id": run_id,
+            "worker": self.WORKER,
+            "verdict": "failed",
+            "ok": False,
+            "exit_code": 1,
+        }
+        terminal = dict(start, status="failed", finished_at="2026-12-26T00:00:00Z")
+        inspect_during_publication = f"""
+from pathlib import Path
+from unittest.mock import patch
+
+import automata
+
+read_record = automata._read_inspect_record
+published = False
+
+def publish_on_miss(directory, name, field):
+    global published
+    try:
+        return read_record(directory, name, field)
+    except FileNotFoundError:
+        if name == "receipt.json" and not published:
+            automata._atomic_write(Path({str(run / "receipt.json")!r}), {json.dumps(receipt)!r})
+            automata._atomic_write(Path({str(metadata)!r}), {json.dumps(terminal)!r})
+            published = True
+        raise
+
+with patch.object(automata, "_read_inspect_record", publish_on_miss):
+    raise SystemExit(automata.main())
+"""
+        result = _run(
+            [
+                sys.executable,
+                "-c",
+                inspect_during_publication,
+                "--config",
+                str(self.config_path),
+                "inspect",
+                run_id,
+                "--json",
+            ],
+            cwd=CLI.parent,
+            env=self.env,
+        )
+        self.assertEqual(json.loads(metadata.read_text()), terminal)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(json.loads(result.stdout), receipt)
+
     def test_inspect_refuses_invalid_and_redirected_metadata(self):
         run_id = "offline-start"
         run = self.runs_dir / run_id

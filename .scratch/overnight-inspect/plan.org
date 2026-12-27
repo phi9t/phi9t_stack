@@ -16,5 +16,10 @@ This is not a liveness check. A published receipt stays authoritative.
   =test_traversal_unknown_repo_and_symlink_refusal=,
   =test_torn_ledger_tail_preserves_read_only_recovery=, and Ruff on both changed Python files.
 
+*** DONE Handle a receipt published between the first miss and the metadata read
+- The deterministic regression reproduced =invalid_schema= on the base.
+- After a receipt miss, matching terminal metadata triggers one more receipt read
+  through the pinned directory descriptor. Terminal metadata alone is still refused.
+
 ** Resume
 - The coordinator owns independent acceptance, full gates and integration.
