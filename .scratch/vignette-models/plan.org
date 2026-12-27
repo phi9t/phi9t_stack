@@ -1,16 +1,29 @@
 #+title: Compose the Vignette owner workspace
 #+TODO: TODO ACTIVE BLOCKED | DONE
 
-* ACTIVE VIG-056 Select the model owners
+* BLOCKED VIG-056 Select the model owners
 ** Decisions
 Keep the existing spec profile small. A separate semantic profile groups
 the language checkout and its five consumers. Use their existing catalog
 boundaries and leave private provider definitions with their owners.
 ** Tasks
-*** ACTIVE Resolve the selected checkouts
+*** DONE Resolve the selected checkouts
 :PROPERTIES:
 :OWNER: VIG-056 integration
 :END:
 Verify the complete selection with a synthetic inventory. Reject an
 incomplete inventory before producing a workspace. Check local gates and
 record the exact candidate before mainline review.
+
+** Verification
+The new test failed on a missing profile and passed with all six owners.
+All 17 protocol tests, formatting, lint, typing, ShellCheck, vendor and
+package validation passed. An authorized worker verified the real catalog
+and all six pinned mirror folders with offline hydrate. The profile
+selects checkouts without installing the models or the language.
+
+** Resume
+The integration owner holds this local profile for review. Full verification
+includes fixtures that mutate Git directly. The host requires colocated jj
+for mutations. Use a compliant fixture path before mainline integration.
+No remote or installed catalog was changed.

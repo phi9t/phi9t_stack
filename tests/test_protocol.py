@@ -335,6 +335,23 @@ class ProtocolTest(unittest.TestCase):
                 self.assertEqual(workspace.read_profile(spec.as_dict()), expected)
         self.assertEqual(catalog.profiles["pilot"].repos, ("library",))
 
+    def test_distributed_models_require_the_complete_owner_set(self):
+        file = (
+            Path(__file__).resolve().parents[1] / "cohort/profiles/vignette-models.json"
+        )
+        profile = p.validate_profile(json.loads(file.read_text(encoding="utf-8")))
+        owners = ("vignette", "devx", "cashmere", "ciel", "authsmith", "waystone")
+        write(self.root / "inventory.json", {"repos": [row(name) for name in owners]})
+        repos = p.build_catalog(self.base, {}, [self.load()]).repos
+        spec = p.resolve_profile(profile, root=self.checkouts, repos=repos)
+        folders = workspace.read_profile(spec.as_dict())["repositories"]
+        self.assertEqual(spec.name, "vignette-models")
+        self.assertCountEqual([entry["label"] for entry in folders], owners)
+        for missing in owners:
+            subset = {k: v for k, v in repos.items() if k != missing}
+            with self.subTest(missing=missing), self.assertRaises(p.BoundaryDenied):
+                p.resolve_profile(profile, root=self.checkouts, repos=subset)
+
     def test_invalid_profiles_never_produce_partial_workspaces(self):
         catalog = p.build_catalog(self.base, {}, [self.load()])
         for data in (
