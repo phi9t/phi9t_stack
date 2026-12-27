@@ -25,6 +25,10 @@ causes and test the distinguishing prediction, changing one relevant variable
 at a time. For flakes, increase the reproduction rate and record the rate and
 conditions. For slowness, establish the workload and measurement first.
 
+When two fixes fail the same gate, stop varying the patch. Name the
+assumption they share and run the cheapest observation that could refute it.
+Keep failed approaches with their evidence for the next owner.
+
 When a repair is authorized, fix the owning cause. Add a regression at the real
 caller seam when it is cheap and can catch this failure. Observe it fail before
 the fix and pass afterward; avoid a shallow test that cannot express the bug.

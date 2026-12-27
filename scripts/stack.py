@@ -217,21 +217,24 @@ def read_json(path: Path) -> object:
     return json.loads(path.read_text())
 
 
-def markdown_targets(text: str) -> Iterator[str]:
+def markdown_targets(text: str) -> Iterator[tuple[int, str]]:
     """Local resource destinations in inline links and reference definitions."""
     # Resource names use URI-escaped spaces/parentheses or angle destinations.
-    # Ignore fenced examples; they do not ask the reader to open a resource.
-    text = re.sub(r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1\s*$", "", text)
+    # Mask examples without moving the offsets of real link destinations.
+    text = re.sub(
+        r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1\s*$", lambda m: " " * len(m[0]), text
+    )
     destination = r"(?:<([^>\n]+)>|([^\s)]+))"
     inline = r"\]\(\s*" + destination + r"(?:\s+[^\n)]*)?\s*\)"
     definitions = r"(?m)^ {0,3}\[[^\]\n]+\]:\s*" + destination
     for pattern in (inline, definitions):
         for match in re.finditer(pattern, text):
-            yield match[1] or match[2]
+            group = 1 if match[1] else 2
+            yield match.start(group), match[group]
 
 
-def catalog(source: Path) -> dict[str, FileSnapshot]:
-    """Return installed relative path -> bytes/mode; validate all package links."""
+def catalog(source: Path, profile: str) -> tuple[dict[str, FileSnapshot], set[str]]:
+    """Return installed files and the nested entrypoints that must be absent."""
     packages = (
         sorted((source / "skills").iterdir()) if (source / "skills").is_dir() else []
     )
@@ -272,21 +275,47 @@ def catalog(source: Path) -> dict[str, FileSnapshot]:
             if state is None:
                 raise Refusal("Source file disappeared: " + str(item))
             payload[relative] = state
-    # Check references against the selected install, not only the source tree.
+    # Only the installed projection changes. Keep upstream pins and file modes.
+    guides = {}
+    if profile == "focused":
+        occupied = {name.casefold() for name in payload}
+        for path in payload:
+            if path.endswith("/SKILL.md") and path.count("/") > 2:
+                name = str(PurePosixPath(path).with_name("METHOD.md"))
+                if name.casefold() in occupied or (source / name).exists():
+                    raise Refusal("Guide name collision: " + name)
+                guides[path] = name
+    selected = {}
     for relative, state in payload.items():
-        if not relative.endswith(".md"):
+        if relative.endswith(".md"):
+            state = resolve_links(relative, state, payload, guides)
+        selected[guides.get(relative, relative)] = state
+    return selected, set(guides)
+
+
+def resolve_links(
+    relative: str,
+    state: FileSnapshot,
+    payload: Mapping[str, FileSnapshot],
+    guides: Mapping[str, str],
+) -> FileSnapshot:
+    """Validate the source graph and retarget only links to relocated leaves."""
+    text = state.data.decode()
+    for start, link in sorted(set(markdown_targets(text)), reverse=True):
+        url = urlsplit(link)
+        if url.scheme or not url.path:
             continue
-        text = state.data.decode()
-        for link in markdown_targets(text):
-            url = urlsplit(link.strip("<>"))
-            if url.scheme or not url.path:
-                continue
-            destination = os.path.normpath(
-                str(PurePosixPath(relative).parent / unquote(url.path))
-            )
-            if destination not in payload:
-                raise Refusal("Missing packaged reference: " + relative + " -> " + link)
-    return payload
+        destination = os.path.normpath(
+            str(PurePosixPath(relative).parent / unquote(url.path))
+        )
+        if destination not in payload:
+            raise Refusal("Missing packaged reference: " + relative + " -> " + link)
+        if destination in guides:
+            if not url.path.endswith("SKILL.md") or not link.startswith(url.path):
+                raise Refusal("Expected a literal guide filename: " + link)
+            end = start + len(url.path)
+            text = text[: end - len("SKILL.md")] + "METHOD.md" + text[end:]
+    return FileSnapshot(text.encode(), state.mode)
 
 
 def installed_manifest(target: Path) -> InstallationManifest:
@@ -366,7 +395,7 @@ def transact(target: Path, changes: Mapping[str, Optional[FileSnapshot]]) -> dic
 
 
 def install(args: argparse.Namespace) -> dict:
-    payload = catalog(args.source)
+    payload, excluded = catalog(args.source, args.profile)
     for relative, state in payload.items():
         if state.mode not in (0o644, 0o755):
             raise Refusal("Source file must have mode 644 or 755: " + relative)
@@ -374,7 +403,7 @@ def install(args: argparse.Namespace) -> dict:
         pending_guard(target)
         old = installed_manifest(target)
         changes: dict[str, Optional[FileSnapshot]] = dict(payload)
-        for relative in sorted(set(payload) | set(old.files)):
+        for relative in sorted(set(payload) | set(old.files) | excluded):
             current = identity(snapshot(path_at(target, relative)))
             expected = old.files.get(relative)
             if expected is None and current is not None:
@@ -414,7 +443,7 @@ def install(args: argparse.Namespace) -> dict:
 
 
 def verify(args: argparse.Namespace) -> dict:
-    payload = catalog(args.source)
+    payload, excluded = catalog(args.source, args.profile)
     with locked_target(args.target) as target:
         pending_guard(target)
         manifest = installed_manifest(target)
@@ -428,6 +457,9 @@ def verify(args: argparse.Namespace) -> dict:
             for name, record in expected.items()
             if identity(snapshot(path_at(target, name))) != record
         ]
+        failures.extend(
+            name for name in sorted(excluded) if path_at(target, name).exists()
+        )
         if failures:
             raise Refusal("Installed file drift: " + ", ".join(failures))
         return {"outcome": "verified", "files": len(expected)}
@@ -467,9 +499,20 @@ def main() -> int:
         help="package source, defaults to this checkout",
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("check", help="validate source packages and their references")
+    profile = argparse.ArgumentParser(add_help=False)
+    profile.add_argument(
+        "--profile",
+        choices=("full", "focused"),
+        default="full",
+        help="focused exposes nested methods as linked guides",
+    )
+    sub.add_parser(
+        "check", parents=[profile], help="validate source packages and their references"
+    )
     for name in ("install", "verify", "restore", "recover"):
-        command = sub.add_parser(name)
+        command = sub.add_parser(
+            name, parents=[profile] if name in ("install", "verify") else []
+        )
         command.add_argument(
             "--target", required=True, help="agent root containing skills/"
         )
@@ -481,10 +524,8 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command == "check":
-            result = {
-                "outcome": "valid",
-                "files": len(catalog(args.source)),
-            }
+            payload, _ = catalog(args.source, args.profile)
+            result = {"outcome": "valid", "files": len(payload)}
         elif args.command == "install":
             result = install(args)
         elif args.command == "verify":

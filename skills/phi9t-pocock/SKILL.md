@@ -15,8 +15,8 @@ pins the source and the small patches that connect direct entrypoints to phi9t.
 Use the [planning adapter](../phi9t/references/pocock-planning.md) for
 Wayfinder, specs, tickets, implementation and handoffs. It resolves upstream
 skill names to the installed methods and applies the repository's tracker,
-delegation and landing policy. Start with the leaf that produces the requested
-result. For example, a settled ticket can go straight to Implement.
+delegation and landing policy. Open the linked leaf that produces the requested result. In a focused
+installation, the links target `METHOD.md` instead of registered subskills. For example, a settled ticket can go straight to Implement.
 
 ## Skills
 

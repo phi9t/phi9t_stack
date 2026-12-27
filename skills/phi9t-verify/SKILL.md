@@ -44,6 +44,14 @@ same task and inputs on both versions. Record navigation failures even when
 the reader eventually finds the answer. Report which path and task the trial
 establishes.
 
+For a routing change include explicit use, a natural request and a near
+miss where the method should stay idle. Separate discovery, navigation and
+result quality. Check the visible names in the target runtime. A description
+may be absent. Keep the old version as a control and include an unaided
+baseline when testing whether a method adds value. Count missing answers.
+For a disputed change repeat paired trials on a held-out task before claiming
+a general improvement. See the [comparison playbook](../phi9t-pstack/poteto-mode/playbooks/eval.md).
+
 ## Verify executable behavior
 
 Use a verification ladder. Cheap checks such as static analysis, builds, unit

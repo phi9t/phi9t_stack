@@ -22,6 +22,11 @@ explain or safely undo it. Native runtimes may record trust for new scratch
 projects; account for that state separately. Preserve concurrent or unattributed
 configuration edits and keep their preservation claim unverified until reconciled.
 
+For discovery profiles, check the full and focused installations separately.
+Record the actual visible catalog in each host, follow links to nested methods,
+and distinguish explicit invocation from discovery on a natural request.
+Use the [handoff cases](research/self-check/decisions.md) for resumed work.
+
 ## Inventory and required observations
 
 | Surface | Exercise through its real boundary |

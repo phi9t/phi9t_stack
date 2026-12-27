@@ -38,6 +38,13 @@ land through [phi9t-land](../../phi9t-land/SKILL.md) under repository policy.
 Use task-owned worktrees and rebase followed by fast-forward integration.
 If delegation is unavailable, work ready tickets in dependency order.
 
+A ticket is ready when the next owner can identify its input, permitted
+effects, observable result and a counterexample without guessing. A
+dependency names the accepted result consumed by the next ticket. Avoid
+ordering unrelated work. A tracker entry alone grants no permission to
+publish, dispatch or land. For a supervised graph, turn that contract into
+[Automata checks](../../phi9t-execute/references/automata.md#define-new-work).
+
 For local plans and Git-backed handoffs, use the project's existing tracker
 and the [Org plan lifecycle](org-plans.md). Put decisions, research findings,
 ticket dependencies and resume instructions in that record. A handoff to a

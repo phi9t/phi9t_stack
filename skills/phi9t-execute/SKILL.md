@@ -1,6 +1,6 @@
 ---
 name: phi9t-execute
-description: "Use when the user asks to organize a multi-agent mission into planner, executor and worker roles, or run a scoped Codex app-server execution trial."
+description: "Run or resume a supervised Automata graph, organize a multi-agent mission or run a scoped Codex app-server trial."
 ---
 
 # Execute a mission
@@ -8,11 +8,17 @@ description: "Use when the user asks to organize a multi-agent mission into plan
 Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
 you write for people.
 
+For an existing mission, identify its controller before acting. Follow
+[Automata task recovery](references/automata.md) for supervised repository
+tasks. Do not move a running mission between backends. For a simple local
+change, keep one owner. Split when independent context, authority or
+parallel work justifies the handoff cost.
+
 The planner owns the objective, evidence, architecture and acceptance contract.
 Delegate scoped read-only scout missions and revise the plan against findings.
 The executor owns decomposition, dependencies, dispatch, reconciliation,
 integration and acceptance. Workers own scoped implementation and behavioral
-evidence. Scout is a worker mode. Do not turn the executor into a super-worker.
+evidence. Scout is a worker mode. Separate these responsibilities even when one operator covers multiple roles.
 
 Use [collaboration](../phi9t/references/collaboration.md) and
 [workspace hygiene](../phi9t/references/workspaces.md). Preserve the repository's

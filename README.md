@@ -10,12 +10,16 @@ Ask `$phi9t` to explain a behavior or carry out an engineering task. All
 phi9t entrypoints use the [default voice](skills/phi9t-explain/SKILL.md#default-voice)
 for prose people will read. It combines ASD-STE100-inspired precision with a
 light Hemingway rhythm. Ask directly for a particular voice or format when
-you need one. `phi9t` loads `phi9t-pstack` for the engineering practices that
-fit the task. Give it the request you would give an engineer.
+you need one. Give it the request you would give an engineer. A simple
+answer can stop there. For a change, identify the first missing fact, select
+one method and verify a user-visible slice. Open the pstack adapter for a
+named practice. Resume existing work through its original controller.
 
 | Try asking | What you get |
 |---|---|
 | “Why can a worker finish before a task is accepted?” | A traced example showing who runs the check and which state changes. |
+| “My worker timed out. Can I start another one?” | Recover the exact attempt, receipt and effects before deciding whether a retry is safe. |
+| “The new exporter claims a 100× speedup. Is it real?” | Check per-input work and failures, then compare matched runs through the caller. |
 | “Review the retry patch. Can an old caller get stuck?” | A read-only finding with the caller, input and consequence, or a clean review of that path. |
 | “Fix the retry bug in this ticket.” | A repair exercised with the original failing input and delivered under the project's landing policy. |
 
@@ -115,6 +119,29 @@ are excluded from release bundles.
 For an intentional tool update, change its dev dependency, run `uv lock`, then
 review the lockfile and rerun the gate. `VERSION` remains the release version;
 the non-package project's `0.0.0` is development workspace metadata.
+
+### Choose a discovery profile
+
+The default `full` installation preserves direct invocation of individual
+pstack and Pocock skills. Use `focused` for a shorter skill list. It exposes
+the same 19 top-level methods and keeps all 67 nested methods as linked
+`METHOD.md` guides. Ask `$phi9t` for a named practice or use the two
+adapters. Follow links when a host has no skill invocation tool. Use full
+if your workflow invokes a nested skill by name.
+
+Try this in a new project root you own. Use the same profile to verify.
+
+```sh
+uv run --locked python scripts/stack.py install --profile focused --target "$PROJECT/.agents"
+uv run --locked python scripts/stack.py verify --profile focused --target "$PROJECT/.agents"
+```
+
+A subsequent install without the option selects full. Keep the printed
+backup ID for restore. Both profiles protect local edits. An unmanaged
+nested entry at a relocated path blocks a focused install. The installer
+does not scan unrelated packages or change host settings. Verify discovery
+in a fresh session. See the [design study](docs/research/stack-focus.md)
+and [operator trials](docs/research/self-check/decisions.md).
 
 Choose a target root the active runtime discovers. Installation copies complete
 native skill directories into `<target>/skills/`. It does not edit runtime

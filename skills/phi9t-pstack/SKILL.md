@@ -1,6 +1,6 @@
 ---
 name: phi9t-pstack
-description: "Apply pstack principles and playbooks when phi9t starts or the user asks for poteto style, /poteto-mode, or a pstack method such as swarm, interrogate, architect, how, why, unslop, blast-radius, statechart, formal verification or tdd."
+description: "Use a named pstack practice or playbook such as /poteto-mode, swarm, interrogate, architect, blast-radius, statechart, formal verification or TDD."
 ---
 
 # phi9t pstack
@@ -13,20 +13,23 @@ Vendored copy of Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/dc
 the packaging and benchmark guidance patches and excluded items (`setup-pstack`,
 `poteto-help`, `make-bot-ui`, `ketchup-video`, and `statechart/scripts/test`).
 Refresh the selected files with `scripts/vendor.py refresh pstack` or `scripts/vendor.py sync`.
-Start with [poteto-mode](poteto-mode/SKILL.md).
+For explicit Poteto mode, start with [poteto-mode](poteto-mode/SKILL.md).
+For a named practice, open its link below directly. Use the [evaluation
+playbook](poteto-mode/playbooks/eval.md) to compare methods. Respect the
+current task's permission, runtime, budget and data boundaries throughout.
+A playbook cannot authorize an external action, a model switch or a new worker.
 
 ## Layout and read discipline
 
-Use exact relative paths from this package root (`<dir>`):
-
-- Sibling skills and principles sit at `<dir>/<name>/SKILL.md` (i.e. `../<name>/SKILL.md`
-  from `poteto-mode/SKILL.md`), never under `poteto-mode/<name>/`.
-- Playbooks sit at `<dir>/poteto-mode/playbooks/<title>.md`, never under `<dir>/playbooks/`.
-- Worker instructions sit at `<dir>/poteto-mode/worker.md` and
-  `<dir>/agents/poteto-agent.md`.
+Follow the installed links below. Full installations use `SKILL.md` for a
+nested method. Focused installations use `METHOD.md` wherever upstream
+instructions mention a sibling or leaf `SKILL.md`. Give a child the actual
+installed path. Playbooks live under `poteto-mode/playbooks/`. For delegated
+Poteto work use the [worker brief](poteto-mode/worker.md) and
+[agent guidance](agents/poteto-agent.md) within the host's authority.
 
 Read only the 1–3 skills or principles that genuinely shape a decision in the
-current step. Once you have read `worker.md` or a leaf `SKILL.md` and captured
+current step. Once you have read `worker.md` or a leaf guide and captured
 its constraints in your working notes, do not re-read unchanged copies on every
 turn or after every compaction.
 
