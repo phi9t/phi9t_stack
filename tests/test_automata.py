@@ -728,6 +728,69 @@ with ExitStack() as stack:
             print(json.dumps(finish), file=f)
         self.assertEqual(rows(), [finish])
 
+    def test_torn_ledger_tail_preserves_read_only_recovery(self):
+        run = self.runs_dir / "attempt-1"
+        run.mkdir(parents=True)
+        ledger = self.runs_dir / "ledger.jsonl"
+        start = dict(run_id=run.name, worker=self.WORKER, event="started")
+        finish = dict(start, event="finished", verdict="ok", scope="café")
+        receipt = run / "receipt.json"
+        receipt.write_text(json.dumps(finish))
+        prefix = (json.dumps(start) + "\n").encode()
+        complete = json.dumps(finish, ensure_ascii=False).encode()
+        torn = complete[: complete.index(b"\xc3") + 1]
+        for flags in (["--json"], []):
+            with self.subTest(flags=flags):
+                for tail in (b'{"event":', torn):
+                    ledger.write_bytes(prefix + tail)
+                    result = self._cli("runs", "--include-incomplete", *flags)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    if flags:
+                        data = json.loads(result.stdout)
+                        self.assertEqual(data["diagnostic"], "incomplete_tail")
+                        self.assertEqual(data["runs"], [dict(start, verdict="unknown")])
+                    else:
+                        self.assertIn("incomplete_tail", result.stderr)
+                        self.assertIn(run.name, result.stdout)
+                        self.assertIn("unknown", result.stdout)
+                    inspected = self._cli("inspect", run.name, *flags)
+                    self.assertEqual(inspected.returncode, 0, inspected.stderr)
+                    self.assertIn("ok", inspected.stdout)
+                    self.assertEqual(ledger.read_bytes(), prefix + tail)
+                    self.assertEqual(receipt.read_text(), json.dumps(finish))
+
+                ledger.write_bytes(prefix + torn)
+                with ledger.open("ab") as stream:
+                    stream.write(complete[len(torn) :])
+                for ending in (b"", b"\n"):
+                    with ledger.open("ab") as stream:
+                        stream.write(ending)
+                    result = self._cli("runs", "--include-incomplete", *flags)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn("incomplete_tail", result.stdout + result.stderr)
+                    if flags:
+                        self.assertEqual(json.loads(result.stdout)["runs"], [finish])
+                    else:
+                        self.assertEqual(result.stdout.count(run.name), 1)
+                        self.assertIn("ok", result.stdout)
+                        self.assertNotIn("unknown", result.stdout)
+                    self.assertEqual(ledger.read_bytes(), prefix + complete + ending)
+
+                for bad_line in (
+                    b"{\n",
+                    torn + b"\n",
+                    b"{\n" + complete,
+                    torn + b"\n" + complete,
+                ):
+                    ledger.write_bytes(prefix + bad_line)
+                    result = self._cli("runs", "--include-incomplete", *flags)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(
+                        json.loads(result.stderr)["error"], "operation_failed"
+                    )
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(ledger.read_bytes(), prefix + bad_line)
+
     def test_private_worker_estates(self):
         worker = self.tmp / self.WORKER
         worker.write_text(

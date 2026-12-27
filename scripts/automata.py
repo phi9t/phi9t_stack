@@ -2738,6 +2738,36 @@ def cmd_delegate(args: argparse.Namespace) -> int:
     return 0 if receipt.get("ok") else 1
 
 
+def _read_runs(
+    ledger: Path, thread: str | None, include_incomplete: bool
+) -> tuple[list[dict[str, Any]], str | None]:
+    rows: dict[tuple[str, str | None, str | None], dict[str, Any]] = {}
+    diagnostic = None
+    with ledger.open("rb") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            try:
+                ev = json.loads(line.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                if line.endswith(b"\n"):
+                    raise
+                diagnostic = "incomplete_tail"
+                break
+            if not isinstance(ev, dict) or not isinstance(ev.get("run_id"), str):
+                raise ValueError("invalid ledger event")
+            if thread is not None and ev.get("thread_sha256") != thread:
+                continue
+            key = (ev["run_id"], ev.get("thread_sha256"), ev.get("call_sha256"))
+            if ev.get("event") == "finished":
+                # Move this entry to its completion position in the ledger.
+                rows.pop(key, None)
+                rows[key] = ev
+            elif include_incomplete and ev.get("event") == "started":
+                rows.setdefault(key, dict(ev, verdict="unknown"))
+    return list(rows.values()), diagnostic
+
+
 def cmd_runs(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
     thread = None
@@ -2754,26 +2784,19 @@ def cmd_runs(args: argparse.Namespace) -> int:
         else:
             print("no supervised runs recorded yet")
         return 0
-    rows: dict[tuple[str, str | None, str | None], dict[str, Any]] = {}
-    for line in ledger.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        ev = json.loads(line)
-        if thread is not None and ev.get("thread_sha256") != thread:
-            continue
-        key = (ev["run_id"], ev.get("thread_sha256"), ev.get("call_sha256"))
-        if ev.get("event") == "finished":
-            # Move this entry to its completion position in the ledger.
-            rows.pop(key, None)
-            rows[key] = ev
-        elif args.include_incomplete and ev.get("event") == "started":
-            rows.setdefault(key, dict(ev, verdict="unknown"))
-    items = list(rows.values())
+    items, diagnostic = _read_runs(ledger, thread, args.include_incomplete)
     if args.last > 0:
         items = items[-args.last :]
     if args.json:
-        print(json.dumps({"schema": "automata.runs/v1", "runs": items}, indent=2))
+        result: dict[str, Any] = {"schema": "automata.runs/v1", "runs": items}
+        if diagnostic:
+            result["diagnostic"] = diagnostic
+        print(json.dumps(result, indent=2))
     else:
+        if diagnostic:
+            print(
+                f"{diagnostic}: showing complete ledger records only", file=sys.stderr
+            )
         _print_table(
             ["RUN_ID", "WORKER", "SCOPE", "VERDICT", "DURATION", "LEAKS"],
             [

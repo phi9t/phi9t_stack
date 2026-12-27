@@ -128,14 +128,23 @@ sys.exit(1 if action == 'failed' else 0)
                 self.check_lost_finish(ir, history, run)
 
     def check_lost_finish(self, ir, history, run):
-        complete = self.ledger.read_text()
-        self.ledger.write_text("\n".join(complete.splitlines()[:-1]) + "\n")
+        complete = self.ledger.read_bytes()
+        prefix, finish = complete.rstrip(b"\n").rsplit(b"\n", 1)
         interrupted = walk(ir, [*history[:-1], "interrupt"])["states"][-1]
-        self.assertEqual(self.view()[-1]["verdict"], interrupted["visible"])
-        self.assertEqual(
-            self.cli("inspect", run.name, "--json")["verdict"], interrupted["receipt"]
-        )
-        self.ledger.write_text(complete)
+        for tail in (b"", finish[:-1]):
+            self.ledger.write_bytes(prefix + b"\n" + tail)
+            view = self.cli(
+                "runs", "--current-thread", "--include-incomplete", "--json"
+            )
+            self.assertEqual(view["runs"][-1]["verdict"], interrupted["visible"])
+            self.assertEqual(
+                view.get("diagnostic"), "incomplete_tail" if tail else None
+            )
+            self.assertEqual(
+                self.cli("inspect", run.name, "--json")["verdict"],
+                interrupted["receipt"],
+            )
+        self.ledger.write_bytes(complete)
 
     def test_all_interleavings(self):
         ir = compile_entity(ThreadView)

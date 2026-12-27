@@ -127,6 +127,19 @@ finish can mean a running worker, an interrupted supervisor or a receipt
 written before a crash. Check `inspect RUN_ID --json` for a receipt before
 deciding what to do. A query never retries work.
 
+If the last line lacks a newline and fails UTF-8 or JSON decoding,
+`runs` returns the complete prefix and exits zero. JSON output adds
+`"diagnostic": "incomplete_tail"`. Table output warns on stderr with the
+same code. A complete JSON event remains visible without a final newline.
+An invalid newline-terminated record fails the entire query, even when
+a thread filter would exclude it.
+
+The reader leaves the ledger untouched. A partial finish leaves its start
+unknown. Use `inspect` with the saved run ID and reconcile the original
+effects before any retry. Once the original line is complete, the next query
+shows the finish once. Appending a different record to a torn line would
+turn it into a corrupt record.
+
 The supervisor pins the Estate and its four immediate directories with
 open handles. Before accepting output it checks identity and mode 0700.
 A missing, replaced or permission-changed directory yields
