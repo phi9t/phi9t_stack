@@ -13,6 +13,7 @@ from vignette.execution import verify, walk
 from vignette.language import compile_entity, event
 
 from models.automata.lineage import ThreadView
+from models.automata.task import TaskAcceptance
 from models.automata.worker import WorkerEstate
 
 CLI = Path(__file__).resolve().parents[1] / "scripts" / "automata.py"
@@ -51,6 +52,55 @@ class Observations(unittest.TestCase):
         return self.cli("runs", "--current-thread", "--include-incomplete", "--json")[
             "runs"
         ]
+
+    def test_task_acceptance(self):
+        ir = compile_entity(TaskAcceptance)
+        verify(ir, termination=True)
+        worker = self.root / "paimodex"
+        worker.write_text(
+            f"#!{sys.executable}\n"
+            "from pathlib import Path\n"
+            "Path('artifacts/result.json').write_text('{}')\n"
+        )
+        worker.chmod(0o700)
+        for hard, quality in itertools.product((False, True), repeat=2):
+            with self.subTest(hard=hard, quality=quality):
+                history = [
+                    event(TaskAcceptance.observe, matched=True, frozen=True),
+                    event(TaskAcceptance.judge, valid=True, hard=hard, quality=quality),
+                ]
+                expected = walk(ir, history)["states"][-1]["state"]
+
+                def rule(name, report):
+                    output = json.dumps({**report, "evidence": "fixture"})
+                    return {
+                        "id": name,
+                        "criterion": name,
+                        "argv": [sys.executable, "-c", f"print({output!r})"],
+                    }
+
+                task = {
+                    "id": "test",
+                    "repo": "fixture",
+                    "base": "0" * 40,
+                    "worker": "paimodex",
+                    "objective": "produce a JSON object",
+                    "scope": "private Estate",
+                    "checks": [rule("truth", {"pass": hard})],
+                    "evaluators": [
+                        {**rule("quality", {"score": int(quality)}), "minimum": 1}
+                    ],
+                }
+                plan = self.root / "plan.json"
+                plan.write_text(
+                    json.dumps({"schema": "automata.tasks/v1", "tasks": [task]})
+                )
+                db = self.root / f"{hard}-{quality}.db"
+                self.cli("task", "--db", str(db), "init", str(plan))
+                result = self.cli(
+                    "task", "--db", str(db), "run", code=int(expected != "accepted")
+                )
+                self.assertEqual(result["state"], expected)
 
     def test_worker(self):
         ir = compile_entity(WorkerEstate)

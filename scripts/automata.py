@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -32,6 +33,7 @@ from automata_ops import (
     estate,
     mainline,
     protocol,
+    tasks,
     workspace,
 )
 from automata_ops.blobstore import _absolute_root, _key_parts, _publish_directory
@@ -1102,6 +1104,7 @@ def _run_supervised_delegation(
     verify_cmd: str | None = None,
     prompt_builder: Callable[[Path], str] | None = None,
     accept_result: Callable[[Path, dict[str, Any]], None] | None = None,
+    task: tasks.Attempt | None = None,
     grants: set[str] | None = None,
 ) -> dict[str, Any]:
     scope, scope_flags = _sanitize_text(scope)
@@ -1170,6 +1173,9 @@ def _run_supervised_delegation(
 
     with ExitStack() as stack:
         handles = _pin_estate(root, stack)
+        if task is not None:
+            inputs = {k: json.loads(data) for k, data in task.inputs.items()}
+            _atomic_write(root / "artifacts/inputs.json", tasks.encode(inputs))
         t0 = time.monotonic()
         timed_out = False
         raw_out = ""
@@ -1290,6 +1296,8 @@ def _run_supervised_delegation(
             if verdict == "ok":
                 verdict = "failed"
             receipt.update(ok=False, verdict=verdict)
+    if task is not None:
+        task.capture(run_dir, receipt)
     _write_receipt_artifacts(run_dir, receipt)
     run_meta["status"] = verdict
     run_meta["finished_at"] = finished_at
@@ -2768,6 +2776,48 @@ def _read_runs(
     return list(rows.values()), diagnostic
 
 
+def cmd_task(args: argparse.Namespace) -> int:
+    cfg = _load_runtime_config(args)
+
+    def launch(attempt: tasks.Attempt) -> dict:
+        return _run_supervised_delegation(
+            cfg,
+            attempt.task["worker"],
+            "",
+            attempt.current()["scope"],
+            timeout=args.timeout,
+            prompt_builder=attempt.start,
+            task=attempt,
+        )
+
+    try:
+        data, code = tasks.command(
+            args, cfg.config.runs_dir, set(AUTHORIZED_WORKERS), launch
+        )
+    except (ValueError, protocol.ProtocolError) as exc:
+        data, code = {"error": str(exc)}, 2
+    except (OSError, sqlite3.Error, RuntimeError) as exc:
+        data, code = (
+            {
+                "error": type(exc).__name__,
+                "action": "check the ledger and supervisor before retrying",
+            },
+            1,
+        )
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return _sanitize_text(value)[0]
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        if isinstance(value, dict):
+            return {k: clean(v) for k, v in value.items()}
+        return value
+
+    print(json.dumps(clean(data)))
+    return code
+
+
 def cmd_runs(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
     thread = None
@@ -3110,6 +3160,12 @@ def main() -> int:
     )
     p_del.add_argument("--json", action="store_true")
     p_del.set_defaults(func=cmd_delegate)
+
+    p_task = sub.add_parser(
+        "task", help="schedule and verify supervised repository tasks"
+    )
+    tasks.parser(p_task)
+    p_task.set_defaults(func=cmd_task)
 
     p_runs = sub.add_parser("runs", help="Show supervised delegation run ledger")
     p_runs.add_argument(

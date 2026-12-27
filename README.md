@@ -54,6 +54,10 @@ builds and runs a bounded probe with retained inputs, outputs and a verdict.
 Measured findings return to the canonical research or design note. Use either
 method directly; a small task does not need a mandatory research phase.
 
+For supervised work across Automata repos, [define a task, run the ledger
+and recover an attempt](docs/automata-tasks.md). The [working examples](examples/automata-tasks/README.md)
+cover interrupted workers and a pinned audit of two OSS repositories.
+
 The [engineering task ledger report](skills/phi9t/references/task-ledgers.md)
 examines how to recover uncertain work and verify completion. Its
 [annotated sources](skills/phi9t/references/task-ledger-sources.md) cover

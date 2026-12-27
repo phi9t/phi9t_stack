@@ -14,19 +14,24 @@ claim and explain acceptance from independent checks on frozen inputs.
 - Preserve uncertain launches for exact receipt reconciliation. Limit
   fresh attempts to explicit retries. No automatic merge or publication.
 ** Tasks
-*** ACTIVE Define executable contracts
+*** DONE Define executable contracts
 - Owner: contracts. Reject ambiguous plans and failed or invalid evidence.
-*** ACTIVE Schedule and recover
+*** DONE Schedule and recover
 - Owner: stack integration. Verify contention, stale evidence, interruption,
   refusal, dependency release and retry history across fresh processes.
-*** ACTIVE Exercise the public interface
+*** DONE Exercise the public interface
 - Owner: CLI tests. Verify supervisor behavior with disposable workers.
-*** ACTIVE Author a two-repo task
+*** DONE Author a two-repo task
 - Owner: recipe. Reject plausible wrong answers and score the evidence.
-*** TODO Qualify and land
-- Blocked by: Schedule and recover, Define executable contracts,
-  Exercise the public interface, Author a two-repo task.
-- Owner: stack integration. Run source and Estate gates and a supervised trial.
+*** ACTIVE Qualify and land
+- Owner: stack integration. Wait for the source gate on this candidate.
+  Then fast-forward and exercise both approved OSS revisions through the host.
 ** Resume
-- Next: Integrate the task CLI, contracts and tests. Owner: stack integration.
-- Keep runtime databases and raw streams private. Record findings in docs/evidence.
+- The candidate combines the operator plan (5136360b), contract review
+  (81ee9c31), CLI fixtures (5b65325e) and synthetic recipe (5ce30bb3)
+  with the native controller, Vignette comparison and a pinned source audit.
+- Passed 21 focused tests, four process-level qualification tests and
+  four worker model comparisons. Restore the matching receipt before
+  considering any retry. No private state belongs in this checkout.
+- Next: Check the source gate, confirm the candidate pin and record the
+  host audit. Owner: stack integration.

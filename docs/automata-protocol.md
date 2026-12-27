@@ -10,6 +10,11 @@ overrides, dispatch, result handoff, and rendering. The requirements below
 also apply to CLI callers. A successful core check alone does not establish
 that a particular CLI or external worker implements the whole protocol.
 
+The [repository task contract](automata-tasks.md) adds admission,
+scheduling, result snapshots and independent acceptance above supervised
+delegation. The [task model](../models/automata/task.py) checks when that
+decision may release dependents. Run it with the worker Estate checks.
+
 ## Authority and paths
 
 1. Read the host descriptor. Reserve each restricted provider directory and

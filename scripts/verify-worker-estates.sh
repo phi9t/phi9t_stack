@@ -14,4 +14,5 @@ python=(uv run --no-project --managed-python --python '>=3.13' python -B)
 "${python[@]}" -m vignette --spec models.automata.worker:WorkerEstate verify --termination --within accounted=3
 "${python[@]}" -m vignette --spec models.automata.lineage:ThreadView verify --termination
 "${python[@]}" -m vignette --spec models.automata.handoff:CohortHandoff verify --termination
+"${python[@]}" -m vignette --spec models.automata.task:TaskAcceptance verify --termination
 exec "${python[@]}" -m unittest discover -s model_tests -v
