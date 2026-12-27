@@ -86,6 +86,37 @@ Config, inventory, and profile documents can omit `schema` for compatibility.
 An explicit tag must be the exact v1 string for the document. Null, an empty
 string, and an unknown version all fail.
 
+## Worker execution
+
+Use the same supervisor for a scoped prompt and for collection commands
+with `--via`. Supply absolute paths to authorized inputs. For example,
+
+```sh
+automata delegate --worker paimodex --scope launch-check --json -- \
+  'Check your working directory against AUTOMATA_ESTATE_ROOT. Return only a boolean.'
+automata runs --current-thread --json
+automata inspect RUN_ID --json
+```
+
+Each launch starts in a fresh private `runs/RUN_ID/estate/`. The worker
+receives `AUTOMATA_RUN_ID` and `AUTOMATA_ESTATE_ROOT`. Keep outputs in
+`artifacts/`. Temporary files, XDG cache and state use `tmp/`, `cache/`
+and `state/` there. The launcher forwards a limited set of account, path,
+locale, routing, certificate and authentication settings. The wrapper still
+owns its home and credentials. This scopes ordinary writes. It cannot
+prevent absolute writes, network access or shell overrides. The optional
+independent verifier runs in the caller's environment and directory.
+
+The ledger records start before dispatch and finish after the receipt.
+Join events to `run.json` and `receipt.json` by `run_id`. Resolve the
+relative `estate` field under the run directory. When available,
+`thread_sha256`, `call_sha256` and `parent_run_sha256` are lowercase SHA-256
+hex digests of UTF-8 Codex thread ID, tool call ID and enclosing Automata
+run ID respectively. Hash the corresponding trajectory IDs without a
+newline to join them. Missing fields mean unknown ancestry. The thread
+filter selects completed runs before applying the limit and refuses
+without a thread ID. Keep raw streams and artifacts private.
+
 ## Provider inputs
 
 ### `automata.provider/v1`

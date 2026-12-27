@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pwd
@@ -157,6 +158,7 @@ class AutomataCliTests(unittest.TestCase):
             "import json, os, shlex, sys, subprocess\n"
             "from pathlib import Path\n"
             "command = sys.argv[-1].splitlines()[-1]\n"
+            "assert Path.cwd() == Path(os.environ['AUTOMATA_ESTATE_ROOT'])\n"
             "args = shlex.split(command.split(' > ')[0])\n"
             "out = Path(shlex.split(command.split(' > ')[1].split(';')[0])[0])\n" + body
         )
@@ -673,6 +675,74 @@ with ExitStack() as stack:
             row["check"]: row["ok"] for row in json.loads(result.stdout)["checks"]
         }
         self.assertFalse(checks["private_doctor_delegated"])
+
+    def test_private_worker_estates(self):
+        worker = self.tmp / self.WORKER
+        worker.write_text(
+            f"#!{sys.executable}\n"
+            + """
+import json, os, sys, tempfile
+from pathlib import Path
+root = Path.cwd()
+assert "--skip-git-repo-check" in sys.argv
+for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME"):
+    assert f"shell_environment_policy.set.{key}={json.dumps(os.environ[key], ensure_ascii=False)}" in sys.argv
+assert root == Path(os.environ["AUTOMATA_ESTATE_ROOT"])
+assert root.parent.name == os.environ["AUTOMATA_RUN_ID"]
+assert Path(tempfile.gettempdir()) == root / "tmp"
+assert all(os.environ[k] == str(root / "tmp") for k in ("TEMP", "TMP"))
+assert Path(os.environ["XDG_CACHE_HOME"]) == root / "cache"
+assert Path(os.environ["XDG_STATE_HOME"]) == root / "state"
+assert not {"UNRELATED_SECRET", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID"} & os.environ.keys()
+with Path("artifacts/result").open("x") as f:
+    f.write("ok")
+print("done")
+"""
+        )
+        worker.chmod(0o700)
+        self.env.update(
+            PATH=str(self.tmp) + os.pathsep + self.env["PATH"],
+            UNRELATED_SECRET="private",
+            CODEX_THREAD_ID="thread",
+            CODEX_TOOL_CALL_ID="call",
+            AUTOMATA_RUN_ID="parent_run",
+        )
+        for _ in range(2):
+            res = self._cli(
+                "delegate", "--worker", self.WORKER, "--json", "--", "probe"
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            receipt = json.loads(res.stdout)
+            run = self.runs_dir / receipt["run_id"]
+            estate = run / receipt["estate"]
+            self.assertEqual(estate, run / "estate")
+            self.assertEqual(stat.S_IMODE(estate.stat().st_mode), 0o700)
+            self.assertEqual(
+                stat.S_IMODE((estate / "artifacts/result").stat().st_mode), 0o600
+            )
+            events = [
+                json.loads(line)
+                for line in (self.runs_dir / "ledger.jsonl").read_text().splitlines()
+            ][-2:]
+            for record in [
+                receipt,
+                json.loads((run / "run.json").read_text()),
+                *events,
+            ]:
+                for key in ("thread", "call", "parent_run"):
+                    self.assertEqual(
+                        record[key + "_sha256"],
+                        hashlib.sha256(key.encode()).hexdigest(),
+                    )
+
+        def current_runs():
+            return self._cli("runs", "--current-thread", "--json")
+
+        self.assertEqual(len(json.loads(current_runs().stdout)["runs"]), 2)
+        self.env["CODEX_THREAD_ID"] = "different"
+        self.assertEqual(json.loads(current_runs().stdout)["runs"], [])
+        del self.env["CODEX_THREAD_ID"]
+        self.assertEqual(current_runs().returncode, 2)
 
     def test_delegate_allowlist_redaction_ledger_and_inspect(self) -> None:
         # Unauthorized worker is refused

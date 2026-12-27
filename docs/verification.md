@@ -40,6 +40,7 @@ outside the normal source gate.
 
 | Journey | Starting state and action | Observable proof and refusal | Automated exercise |
 |---|---|---|---|
+| Launch a supervised worker | Delegate twice from one thread, then change or remove its identity. | Each process creates a private artifact with the same relative name. The ledger and receipts agree on ancestry. Thread filtering separates runs and refuses a missing ID. | `AutomataCliTests.test_private_worker_estates` |
 | Select OSS checkouts | Run `automata path` and render a mixed profile with a private provider configured. | Only OSS names resolve. Unauthorized or mixed profiles refuse before modifying the previous workspace. | `AutomataCliTests.test_oss_selection_ignores_legacy_overlay_and_unlisted_directories`, `AutomataCliTests.test_named_profiles_use_visible_repos_before_assembly` |
 | Bootstrap source checks | Start from a fresh source copy without `.venv`; run `uv sync --locked`, then `./scripts/verify.sh`, including from another working directory. | Pinned tools and the actual behavior suite pass. Changed dependency metadata refuses with the lockfile and unrelated files preserved. | Fresh-environment qualification in dated bootstrap evidence |
 | Vendored skills stay pinned | Run `vendor.py check`; then edit a vendored file. | Unedited trees match `vendor.json` hashes and ship with their MIT notice. An edited file is named and refuses with exit 1. | `VendorTests.test_sync_then_check_passes_and_keeps_the_local_router`, `VendorTests.test_edited_vendored_file_is_refused` |

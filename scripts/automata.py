@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import re
@@ -967,6 +968,7 @@ def _build_worker_cmd(
             "--dangerously-bypass-approvals-and-sandbox",
             "--dangerously-bypass-hook-trust",
             "--ephemeral",
+            "--skip-git-repo-check",
         ]
         if model:
             cmd.extend(["--model", model])
@@ -995,6 +997,7 @@ def _build_worker_cmd(
         "--dangerously-bypass-approvals-and-sandbox",
         "--dangerously-bypass-hook-trust",
         "--ephemeral",
+        "--skip-git-repo-check",
         prompt,
     ]
     return cmd, resolved_model, None
@@ -1011,6 +1014,54 @@ def _write_receipt_artifacts(run_dir: Path, receipt: dict[str, Any]) -> None:
         f"- **Leak flags:** `{', '.join(receipt['leak_flags']) or 'none'}`\n\n"
         f"{receipt['sanitized_summary']}\n",
     )
+
+
+def _worker_estate(run_dir: Path) -> tuple[Path, dict[str, str], dict[str, str]]:
+    root = run_dir / "estate"
+    root.mkdir(mode=0o700)
+    for name in ("tmp", "cache", "state", "artifacts"):
+        (root / name).mkdir(mode=0o700)
+    # The authorized wrapper selects its own identity and credential home.
+    keys = (
+        "HOME",
+        "PATH",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TZ",
+        "SSH_AUTH_SOCK",
+        "KRB5CCNAME",
+        "JJ_CONFIG",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+    )
+    env = {k: os.environ[k] for k in keys if k in os.environ}
+    env.update(
+        AUTOMATA_RUN_ID=run_dir.name,
+        AUTOMATA_ESTATE_ROOT=str(root),
+        PWD=str(root),
+        TMPDIR=str(root / "tmp"),
+        TEMP=str(root / "tmp"),
+        TMP=str(root / "tmp"),
+        XDG_CACHE_HOME=str(root / "cache"),
+        XDG_STATE_HOME=str(root / "state"),
+        GIT_TERMINAL_PROMPT="0",
+    )
+    trace = {"estate": "estate"}
+    for field, key in (
+        ("thread", "CODEX_THREAD_ID"),
+        ("call", "CODEX_TOOL_CALL_ID"),
+        ("parent_run", "AUTOMATA_RUN_ID"),
+    ):
+        if value := os.environ.get(key):
+            trace[field + "_sha256"] = hashlib.sha256(value.encode()).hexdigest()
+    return root, env, trace
 
 
 def _run_supervised_delegation(
@@ -1050,13 +1101,22 @@ def _run_supervised_delegation(
         return refusal(err or "worker command unavailable")
     run_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
     run_identity = run_dir.lstat()
+    root, worker_env, trace = _worker_estate(run_dir)
     resolved_model, model_flags = _sanitize_text(resolved_model or "default")
+
+    # Worker wrappers may reset XDG paths before starting their tool shells.
+    for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME"):
+        cmd[-1:-1] = [
+            "-c",
+            f"shell_environment_policy.set.{key}={json.dumps(worker_env[key], ensure_ascii=False)}",
+        ]
 
     started_at = _utc_now()
     prompt_sanitized, prompt_flags = _sanitize_text(effective_prompt)
     run_meta = {
         "schema": "automata.run/v1",
         "run_id": run_id,
+        **trace,
         "worker": worker,
         "model": resolved_model,
         "scope": scope,
@@ -1072,6 +1132,7 @@ def _run_supervised_delegation(
         {
             "event": "started",
             "run_id": run_id,
+            **trace,
             "worker": worker,
             "model": resolved_model,
             "scope": scope,
@@ -1092,7 +1153,9 @@ def _run_supervised_delegation(
             stderr=subprocess.PIPE,
             text=True,
             errors="replace",
-            env=_base_env(),
+            cwd=root,
+            env=worker_env,
+            umask=0o077,
             start_new_session=True,
         )
         try:
@@ -1157,6 +1220,7 @@ def _run_supervised_delegation(
     receipt: dict[str, Any] = {
         "schema": "automata.delegation/v1",
         "run_id": run_id,
+        **trace,
         "worker": worker,
         "model": resolved_model,
         "scope": scope,
@@ -1198,6 +1262,7 @@ def _run_supervised_delegation(
         {
             "event": "finished",
             "run_id": run_id,
+            **trace,
             "worker": worker,
             "model": resolved_model,
             "scope": scope,
@@ -2638,6 +2703,13 @@ def cmd_delegate(args: argparse.Namespace) -> int:
 
 def cmd_runs(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
+    thread = None
+    if args.current_thread:
+        identifier = os.environ.get("CODEX_THREAD_ID")
+        if not identifier:
+            print("--current-thread requires CODEX_THREAD_ID", file=sys.stderr)
+            return 2
+        thread = hashlib.sha256(identifier.encode()).hexdigest()
     ledger = _checked_child(cfg.config.runs_dir, "ledger.jsonl", "ledger")
     if not ledger.is_file():
         if args.json:
@@ -2650,7 +2722,9 @@ def cmd_runs(args: argparse.Namespace) -> int:
         if not line.strip():
             continue
         ev = json.loads(line)
-        if ev.get("event") == "finished":
+        if ev.get("event") == "finished" and (
+            thread is None or ev.get("thread_sha256") == thread
+        ):
             finished.append(ev)
     items = finished[-args.last :] if args.last > 0 else finished
     if args.json:
@@ -2971,6 +3045,11 @@ def main() -> int:
     p_del.set_defaults(func=cmd_delegate)
 
     p_runs = sub.add_parser("runs", help="Show supervised delegation run ledger")
+    p_runs.add_argument(
+        "--current-thread",
+        action="store_true",
+        help="Only runs launched by this Codex thread",
+    )
     p_runs.add_argument("--last", type=int, default=20, help="Max recent runs to show")
     p_runs.add_argument("--json", action="store_true")
     p_runs.set_defaults(func=cmd_runs)
