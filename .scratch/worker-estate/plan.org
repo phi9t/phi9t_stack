@@ -1,12 +1,14 @@
 #+title: Supervised worker Estates
 #+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
-* ACTIVE Worker execution contract
+* DONE Worker execution contract
 ** Decisions
-Keep the Vignette declaration with Automata. Use offline worker observations
-to compare receipts, isolation and visibility against bounded histories.
+Keep the Vignette declarations with Automata. Compare observed worker
+receipts, directory identity and ledger visibility to bounded histories.
 ** Tasks
-*** ACTIVE Codex — record counterexamples, implement and check the CLI
-Verify thread attribution, refused admission, successful and failed workers,
-interrupted publication and replacement of the original Estate.
+*** DONE Codex — record counterexamples, implement and check the CLI
+Local main accepted 45551b99af5bc9c7be2a931315fd81dbdeca1470.
+The 233 repository tests passed. Both models and the two CLI comparison
+tests passed again from the integrated checkout. A live worker wrote
+its private artifact successfully.
 ** Resume
-Use the estate-model workspace on local main. Keep private runs outside VCS.
+See [[file:../../docs/evidence/2026-12-26-worker-model.md][evidence and limits]] and [[file:../../docs/automata-protocol.md][the CLI contract]].
