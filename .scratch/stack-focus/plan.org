@@ -1,7 +1,7 @@
 #+title: Reach the right engineering evidence with less context
 #+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
 
-* ACTIVE Focused skill delivery
+* DONE Focused skill delivery
 :PROPERTIES:
 :OWNER: stack integrator
 :END:
@@ -17,7 +17,7 @@ Keep the full profile for hosts using direct nested invocation. Compare
 actual installed file sets, navigation and result quality separately.
 
 ** Tasks
-*** ACTIVE Check routing and recovery on the same cases
+*** DONE Check routing and recovery on the same cases
 :PROPERTIES:
 :OWNER: stack integrator
 :END:
@@ -29,14 +29,28 @@ actual installed file sets, navigation and result quality separately.
   inconclusive results. No claim of statistical improvement from a pilot.
 - Cut the unconditional reading path for a simple question by at least half
   in bytes, counting the default voice equally and excluding optional reads.
-*** TODO Prove the focused installer
+*** DONE Prove the focused installer
 - Keep 19 primary entries. Reach all 67 nested guides without additional
   SKILL.md files. Preserve local links, executable bytes and modes. Refuse
   collisions and drift, test reversible transitions and the unchanged default.
-*** TODO Verify and integrate
+*** DONE Verify and integrate
 - Run repository checks and the actual CLI on isolated targets. Record
   research, limitations and a replay procedure, then check the destination.
 
+** Result
+- Local main advanced linearly to =c156a54d90ab871e1bb0a4a65fa870ddcedd1b21=
+  on 27 December 2026 at 19:00 UTC. Both upstream pins and user profiles
+  are unchanged. The focused project install is isolated.
+- Source gate passed 267 tests. Four recovery process tests and 19 installer
+  operations passed. The trial reader chose the named ready task and reused
+  the frozen snapshot. All 86 methods remained reachable. The specified
+  simple reading path fell from 25,768 to 5,692 bytes.
+- [[file:../../docs/research/stack-focus.md][Engineering study]] and
+  [[file:../../docs/evidence/2026-12-27-stack-focus.md][trial evidence and limits]].
+
 ** Resume
-The stack integrator owns the isolated workspace. The untouched full install
-is the control. Preserve this plan and the private trial packet between passes.
+This local delivery is complete. The stack integrator retains the isolated
+project and private receipts. Before a wider rollout, the runtime owners
+should test actual discovery and name conflicts in fresh host sessions.
+Global installation, publication and a default profile change remain outside
+this effort.
