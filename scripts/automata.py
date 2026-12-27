@@ -1557,8 +1557,11 @@ def _delegate_byted_subcommand(
             'rc=$?; printf \'{"exit_code":%d}\\n\' "$rc"'
         )
         return (
-            f"Run ONLY this exact shell command and return ONLY its tiny "
-            f'{{"exit_code": ...}} line (never print the file contents, '
+            f"Supervised `--via {worker}` delegation. "
+            f"Verify your own runtime identity via your shell environment "
+            f"(for example `$HOME`) if needed, then execute this exact shell command "
+            f"and return ONLY its final "
+            f'{{"exit_code": ...}} JSON line (never print the file contents, '
             f"no extra commentary, no private URLs, no secrets):\n\n{wrapped}\n"
         )
 

@@ -1271,6 +1271,8 @@ sys.exit(automata.main())
             "import json, re, sys\n"
             "from pathlib import Path\n"
             "prompt = sys.argv[-1]\n"
+            f"assert 'Supervised `--via {self.WORKER}` delegation.' in prompt, prompt\n"
+            "assert 'Verify your own runtime identity' in prompt, prompt\n"
             "m = re.search(r'>\\s*(\\S+delegated_result\\.json)', prompt)\n"
             "assert m, prompt\n"
             'out = Path(m.group(1).strip("\'"))\n'
@@ -1393,7 +1395,7 @@ sys.exit(automata.main())
         self.assertEqual(frk.returncode, 0, frk.stderr)
         self.assertTrue((forked / "repo" / "demo_oss" / "README.md").is_file())
 
-        # A colocated checkout is detached. Both commands must preserve it.
+        # A colocated jj checkout on main reports current without mutating HEAD.
         git_remote = self.remote_oss.resolve()
         git_wt = self.repos_root / "demo_oss"
         ml_audit = self._cli(
@@ -1419,7 +1421,7 @@ sys.exit(automata.main())
             "--json",
         )
         self.assertEqual(ml_apply.returncode, 0, ml_apply.stderr)
-        self.assertEqual(json.loads(ml_apply.stdout)["result"]["state"], "non-mainline")
+        self.assertEqual(json.loads(ml_apply.stdout)["result"]["state"], "current")
         self.assertEqual(
             json.loads(ml_audit.stdout)["result"], json.loads(ml_apply.stdout)["result"]
         )
@@ -1433,7 +1435,7 @@ sys.exit(automata.main())
             "main",
         )
         self.assertEqual(human.returncode, 0, human.stderr)
-        self.assertIn("status=non-mainline", human.stdout)
+        self.assertIn("status=current", human.stdout)
 
     def test_provider_protocol_hydrate_and_blobstore(self) -> None:
         self.assertEqual(self._cli("sync", "--boundary", "oss").returncode, 0)
