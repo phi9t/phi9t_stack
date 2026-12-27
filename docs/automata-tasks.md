@@ -5,6 +5,12 @@ host. Each attempt runs through the same supervisor as `automata delegate`.
 A task finishes when a matching successful receipt, a saved result, all hard
 checks and every evaluator threshold agree. Only then can a consumer run.
 
+The `automata workers` table shows `installed` when it finds paimodex on
+PATH. The legacy `automata.workers/v1` JSON label `live` for this worker
+has the same limited meaning. Neither checks service availability.
+Use `automata inspect RUN_ID --json` and the task history to resolve
+an interrupted attempt. A worker listing never authorizes replay.
+
 ## Write the acceptance test first
 
 1. Start with an observable outcome and one counterexample. For example, a

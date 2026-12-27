@@ -881,9 +881,8 @@ def _sync_one(
 
 
 def _discover_workers() -> list[dict[str, Any]]:
-    workers: list[dict[str, Any]] = []
     pmx = shutil.which("paimodex")
-    workers.append(
+    workers = [
         {
             "worker": "paimodex",
             "transport": "paimodex",
@@ -891,9 +890,9 @@ def _discover_workers() -> list[dict[str, Any]]:
             "status": "live" if pmx else "missing",
             "path": pmx or "",
         }
-    )
+    ]
     pdx = shutil.which("pdx")
-    pdx_rows: dict[str, dict[str, str]] = {}
+    reported: dict[str, tuple[str, str]] = {}
     if pdx:
         proc = subprocess.run(
             [pdx, "status"], capture_output=True, text=True, timeout=20
@@ -902,32 +901,19 @@ def _discover_workers() -> list[dict[str, Any]]:
             for line in proc.stdout.splitlines():
                 parts = line.split()
                 if len(parts) >= 5 and parts[1] in AUTHORIZED_WORKERS:
-                    pdx_rows[parts[1]] = {
-                        "model": parts[0],
-                        "status": parts[-1],
-                    }
+                    reported[parts[1]] = (parts[0], parts[-1])
+    fallback = ("-", "unavailable" if pdx else "missing_pdx")
     for name in ("inkodex", "dsrv", "qwendo", "mustang"):
-        info = pdx_rows.get(name)
-        if info:
-            workers.append(
-                {
-                    "worker": name,
-                    "transport": "pdx",
-                    "model": info["model"],
-                    "status": info["status"],
-                    "path": pdx or "",
-                }
-            )
-        else:
-            workers.append(
-                {
-                    "worker": name,
-                    "transport": "pdx",
-                    "model": "-",
-                    "status": "unavailable" if pdx else "missing_pdx",
-                    "path": pdx or "",
-                }
-            )
+        model, status = reported.get(name, fallback)
+        workers.append(
+            {
+                "worker": name,
+                "transport": "pdx",
+                "model": model,
+                "status": status,
+                "path": pdx or "",
+            }
+        )
     return workers
 
 
@@ -2702,6 +2688,10 @@ def cmd_workers(args: argparse.Namespace) -> int:
             json.dumps({"schema": "automata.workers/v1", "workers": workers}, indent=2)
         )
     else:
+        # workers/v1 uses "live" for a PATH match. No health probe ran.
+        for row in workers:
+            if row["transport"] == "paimodex" and row["path"]:
+                row["status"] = "installed"
         _print_table(
             ["WORKER", "TRANSPORT", "MODEL", "STATUS"],
             [[w["worker"], w["transport"], w["model"], w["status"]] for w in workers],
@@ -3203,7 +3193,9 @@ def main() -> int:
     p_exec.set_defaults(func=_cmd_collection)
 
     p_wrk = sub.add_parser(
-        "workers", help="List authorized ByteDance workers and live status"
+        "workers",
+        help="List worker installations and transport status",
+        description="For paimodex, installed (live in workers/v1 JSON) means an executable was found on PATH. Check run receipts for execution outcomes.",
     )
     p_wrk.add_argument("--json", action="store_true")
     p_wrk.set_defaults(func=cmd_workers)

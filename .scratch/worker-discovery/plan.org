@@ -1,0 +1,17 @@
+#+title: Distinguish a local worker installation from live transport status
+#+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
+
+* ACTIVE Report the evidence available during worker discovery
+:PROPERTIES:
+:OWNER: Automata controller
+:END:
+** Outcome
+An executable present on PATH does not prove a service is available.
+** Decisions
+Keep the workers/v1 wire representation. Distinguish installed from live
+in the operator table. Preserve transport status and all launch checks.
+** Tasks
+*** ACTIVE Check discovery with missing, installed and reported workers
+Use isolated command fixtures. Never probe by launching a worker.
+** Resume
+Verify through the CLI and stack gates. Review the diff before local integration.
