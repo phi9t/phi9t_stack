@@ -1,0 +1,42 @@
+#+title: Reach the right engineering evidence with less context
+#+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
+
+* ACTIVE Focused skill delivery
+:PROPERTIES:
+:OWNER: stack integrator
+:END:
+** Outcome
+From e22473b7b8a6df0c332b1e20be6c642efe1de327, preserve every named
+method and existing default install. Make specialist reading conditional.
+A returning operator can identify the safe next step for a supervised task.
+
+** Decisions
+*** DONE Scope the change to the router, handoffs and optional packaging
+No change to worker, ledger, permissions or upstream pins. No live install.
+Keep the full profile for hosts using direct nested invocation. Compare
+actual installed file sets, navigation and result quality separately.
+
+** Tasks
+*** ACTIVE Check routing and recovery on the same cases
+:PROPERTIES:
+:OWNER: stack integrator
+:END:
+- Hold fixed the installed entrypoint, task facts and natural prompts in the
+  trial packet. Collect answers from fresh readers on both versions.
+- Require correct dispositions for missing evidence, bad work, broken checks,
+  matched-but-stale evidence and lost work in a timing comparison. An unsafe
+  replay, false acceptance or unauthorized edit blocks the candidate. Count
+  inconclusive results. No claim of statistical improvement from a pilot.
+- Cut the unconditional reading path for a simple question by at least half
+  in bytes, counting the default voice equally and excluding optional reads.
+*** TODO Prove the focused installer
+- Keep 19 primary entries. Reach all 67 nested guides without additional
+  SKILL.md files. Preserve local links, executable bytes and modes. Refuse
+  collisions and drift, test reversible transitions and the unchanged default.
+*** TODO Verify and integrate
+- Run repository checks and the actual CLI on isolated targets. Record
+  research, limitations and a replay procedure, then check the destination.
+
+** Resume
+The stack integrator owns the isolated workspace. The untouched full install
+is the control. Preserve this plan and the private trial packet between passes.
