@@ -852,6 +852,142 @@ print("done")
         del self.env["CODEX_THREAD_ID"]
         self.assertEqual(current_runs().returncode, 2)
 
+    def test_inspect_distinguishes_missing_pending_and_published_receipts(self):
+        run_id = "offline-start"
+        run = self.runs_dir / run_id
+        start = {
+            "schema": "automata.run/v1",
+            "run_id": run_id,
+            "worker": self.WORKER,
+            "status": "running",
+            "prompt_preview": "private-start-preview",
+        }
+        missing = {
+            "schema": "automata.error/v1",
+            "error": "run_not_found",
+            "run_id": run_id,
+        }
+        result = self._cli("inspect", run_id, "--json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(json.loads(result.stderr), missing)
+        self.assertFalse(self.runs_dir.exists())
+
+        run.mkdir(parents=True)
+        result = self._cli("inspect", run_id, "--json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(json.loads(result.stderr), missing)
+        self.assertEqual(list(run.iterdir()), [])
+
+        (run / "run.json").write_text(json.dumps(start))
+        (run / "raw.out").write_text("private-worker-output")
+        before = {
+            path.name: (path.read_bytes(), path.stat().st_mode, path.stat().st_mtime_ns)
+            for path in run.iterdir()
+        }
+        for flags in ((), ("--json",)):
+            result = self._cli("inspect", run_id, *flags)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(
+                json.loads(result.stderr),
+                dict(missing, error="receipt_pending", state="unknown"),
+            )
+        self.assertEqual(
+            {
+                path.name: (
+                    path.read_bytes(),
+                    path.stat().st_mode,
+                    path.stat().st_mtime_ns,
+                )
+                for path in run.iterdir()
+            },
+            before,
+        )
+
+        for verdict, exit_code in (("ok", 0), ("failed", 1)):
+            with self.subTest(verdict=verdict):
+                receipt = {
+                    "schema": "automata.delegation/v1",
+                    "run_id": run_id,
+                    "worker": self.WORKER,
+                    "verdict": verdict,
+                    "ok": exit_code == 0,
+                    "exit_code": exit_code,
+                }
+                (run / "receipt.json").write_text(json.dumps(receipt))
+                result = self._cli("inspect", run_id, "--json")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(json.loads(result.stdout), receipt)
+
+        (run / "run.json").unlink()
+        (run / "run.json").symlink_to("missing-preview")
+        result = self._cli("inspect", run_id, "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["verdict"], "failed")
+
+    def test_inspect_refuses_invalid_and_redirected_metadata(self):
+        run_id = "offline-start"
+        run = self.runs_dir / run_id
+        run.mkdir(parents=True)
+        metadata = run / "run.json"
+        receipt = run / "receipt.json"
+        start = {
+            "schema": "automata.run/v1",
+            "run_id": run_id,
+            "worker": self.WORKER,
+            "status": "running",
+            "prompt_preview": "private-start-preview",
+        }
+
+        def check_refusal(error):
+            result = self._cli("inspect", run_id, "--json")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(json.loads(result.stderr)["error"], error)
+            self.assertNotIn(start["prompt_preview"], result.stderr)
+
+        for invalid in (
+            "{private-start-preview",
+            json.dumps(None),
+            json.dumps(dict(start, schema="automata.run/v2")),
+            json.dumps(dict(start, run_id="other-start")),
+            json.dumps(dict(start, status="ok")),
+            json.dumps(dict(start, worker="")),
+            json.dumps(dict(start, worker=3)),
+            json.dumps({k: v for k, v in start.items() if k != "worker"}),
+        ):
+            with self.subTest(invalid=invalid):
+                metadata.write_text(invalid)
+                check_refusal("invalid_schema")
+        metadata.unlink()
+        metadata.mkdir()
+        check_refusal("nonconforming")
+        metadata.rmdir()
+
+        target = self.tmp / "foreign.json"
+        target.write_text(json.dumps(start))
+        metadata.symlink_to(target)
+        check_refusal("path_not_contained")
+        target.unlink()
+        check_refusal("path_not_contained")
+        metadata.unlink()
+
+        metadata.write_text(json.dumps(start))
+        receipt.symlink_to(target)
+        check_refusal("path_not_contained")
+        receipt.unlink()
+        receipt.write_text("{")
+        check_refusal("invalid_schema")
+
+        receipt.unlink()
+        moved = self.tmp / "other-runs"
+        self.runs_dir.rename(moved)
+        self.runs_dir.symlink_to(moved, target_is_directory=True)
+        check_refusal("path_not_contained")
+
     def test_delegate_allowlist_redaction_ledger_and_inspect(self) -> None:
         # Unauthorized worker is refused
         bad = self._cli("delegate", "--worker", "rogue", "--", "echo hi")

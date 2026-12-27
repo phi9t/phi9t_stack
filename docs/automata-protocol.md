@@ -132,6 +132,21 @@ finish can mean a running worker, an interrupted supervisor or a receipt
 written before a crash. Check `inspect RUN_ID --json` for a receipt before
 deciding what to do. A query never retries work.
 
+`inspect RUN_ID --json` returns a published receipt first, even if the
+receipt records failure or `run.json` still says `running`. If no receipt
+exists but a matching `automata.run/v1` start records a worker and status
+`running`, `inspect` exits nonzero and writes only this JSON to stderr:
+
+```json
+{"schema":"automata.error/v1","error":"receipt_pending","state":"unknown","run_id":"RUN_ID"}
+```
+
+`receipt_pending` means a start was recorded, not that a worker is alive
+or a receipt will eventually appear. If neither record exists, the error
+is `run_not_found`. Invalid, mismatched or redirected records are refused,
+not treated as pending. `inspect` does not modify run files or expose
+start previews or raw worker output.
+
 If the last line lacks a newline and fails UTF-8 or JSON decoding,
 `runs` returns the complete prefix and exits zero. JSON output adds
 `"diagnostic": "incomplete_tail"`. Table output warns on stderr with the

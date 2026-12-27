@@ -1,0 +1,20 @@
+#+title: Inspect a run before its receipt is published
+
+* ACTIVE Distinguish an observed start from a missing run
+:PROPERTIES:
+:OWNER: inspect worker
+:END:
+** Outcome
+Inspect a matching running start as =receipt_pending= with =state=unknown=.
+This is not a liveness check. A published receipt stays authoritative.
+
+** Tasks
+*** DONE Verify the read-only CLI behavior offline
+- Exercise missing, pending, invalid, redirected and completed records without a worker.
+- Check both successful and failed receipts and keep start previews and raw streams private.
+- Focused checks: the two =AutomataCliTests.test_inspect_*= cases,
+  =test_traversal_unknown_repo_and_symlink_refusal=,
+  =test_torn_ledger_tail_preserves_read_only_recovery=, and Ruff on both changed Python files.
+
+** Resume
+- The coordinator owns independent acceptance, full gates and integration.

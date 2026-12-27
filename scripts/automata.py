@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import errno
 import hashlib
 import json
 import os
@@ -36,7 +37,12 @@ from automata_ops import (
     tasks,
     workspace,
 )
-from automata_ops.blobstore import _absolute_root, _key_parts, _publish_directory
+from automata_ops.blobstore import (
+    _absolute_root,
+    _key_parts,
+    _publish_directory,
+    _store_directory,
+)
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
@@ -2864,26 +2870,68 @@ def cmd_runs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _read_inspect_record(directory: int, name: str, field: str) -> object:
+    try:
+        fd = os.open(
+            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+        )
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise protocol.ConformanceError(field, "expected a regular file")
+            return json.load(stream)
+    except (FileNotFoundError, protocol.ProtocolError):
+        raise
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise protocol.ContainmentError(field, "unexpected symlink") from None
+        raise protocol.ConformanceError(field, "cannot read run record") from None
+    except (ValueError, RecursionError):
+        raise protocol.SchemaError(field, "invalid JSON document") from None
+
+
+def _inspect_without_receipt(run_id: str, directory: int | None = None) -> int:
+    error = {"schema": "automata.error/v1", "error": "run_not_found", "run_id": run_id}
+    if directory is not None:
+        try:
+            start = _read_inspect_record(directory, "run.json", "run.json")
+        except FileNotFoundError:
+            pass
+        else:
+            if (
+                not isinstance(start, dict)
+                or start.get("schema") != "automata.run/v1"
+                or start.get("run_id") != run_id
+                or start.get("status") != "running"
+            ):
+                raise protocol.SchemaError("run.json", "invalid running start record")
+            protocol.validate_identifier(start.get("worker"), "worker")
+            error.update(error="receipt_pending", state="unknown")
+    print(json.dumps(error), file=sys.stderr)
+    return 1
+
+
 def cmd_inspect(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    directory = _checked_child(cfg.config.runs_dir, args.run_id, "run_id")
-    receipt_path = _checked_child(directory, "receipt.json", "receipt")
-    if not receipt_path.is_file():
-        print(
-            json.dumps(
-                {
-                    "schema": "automata.error/v1",
-                    "error": "run_not_found",
-                    "run_id": args.run_id,
-                }
-            ),
-            file=sys.stderr,
-        )
-        return 1
-    data = protocol._read_json(receipt_path, "receipt")
+    run_id = protocol.validate_identifier(args.run_id, "run_id")
+    root = _absolute_root(cfg.config.runs_dir)
+    if ".." in root.parts:
+        raise protocol.ContainmentError("run_id", "root contains a redirect")
+    with ExitStack() as stack:
+        try:
+            directory = stack.enter_context(
+                _store_directory(root / run_id, create=False)
+            )
+        except FileNotFoundError:
+            return _inspect_without_receipt(run_id)
+        except ValueError:
+            raise protocol.ContainmentError("run_id", "unsafe run directory") from None
+        try:
+            data = _read_inspect_record(directory, "receipt.json", "receipt")
+        except FileNotFoundError:
+            return _inspect_without_receipt(run_id, directory)
     if (
         not isinstance(data, dict)
-        or data.get("run_id") != args.run_id
+        or data.get("run_id") != run_id
         or not all(key in data for key in ("worker", "verdict"))
     ):
         raise protocol.SchemaError("run_id", "receipt identity mismatch")
@@ -3182,7 +3230,7 @@ def main() -> int:
     p_runs.add_argument("--json", action="store_true")
     p_runs.set_defaults(func=cmd_runs)
 
-    p_ins = sub.add_parser("inspect", help="Inspect a supervised run receipt")
+    p_ins = sub.add_parser("inspect", help="Inspect a supervised run by ID")
     p_ins.add_argument("run_id")
     p_ins.add_argument("--json", action="store_true")
     p_ins.set_defaults(func=cmd_inspect)
