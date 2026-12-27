@@ -1,7 +1,7 @@
 #+title: Automata task execution
 #+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
 
-* ACTIVE Run a reviewed task graph across assigned Automata repos
+* DONE Run a reviewed task graph across assigned Automata repos
 :PROPERTIES:
 :OWNER: stack integration
 :END:
@@ -23,15 +23,14 @@ claim and explain acceptance from independent checks on frozen inputs.
 - Owner: CLI tests. Verify supervisor behavior with disposable workers.
 *** DONE Author a two-repo task
 - Owner: recipe. Reject plausible wrong answers and score the evidence.
-*** ACTIVE Qualify and land
-- Owner: stack integration. Wait for the source gate on this candidate.
-  Then fast-forward and exercise both approved OSS revisions through the host.
+*** DONE Qualify and land
+- Owner: stack integration. Code landed at
+  =de837d1508a87d5d32a57d4242465534557b23d5=. The full gate
+  passed 255 tests, the process qualification passed four and all four
+  Vignette comparisons passed. Both real OSS tasks were accepted.
 ** Resume
-- The candidate combines the operator plan (5136360b), contract review
-  (81ee9c31), CLI fixtures (5b65325e) and synthetic recipe (5ce30bb3)
-  with the native controller, Vignette comparison and a pinned source audit.
-- Passed 21 focused tests, four process-level qualification tests and
-  four worker model comparisons. Restore the matching receipt before
-  considering any retry. No private state belongs in this checkout.
-- Next: Check the source gate, confirm the candidate pin and record the
-  host audit. Owner: stack integration.
+- This effort integrated the plan (5136360b), contracts (81ee9c31), CLI
+  tests (5b65325e) and synthetic example (5ce30bb3). See the
+  [[file:../../docs/evidence/2026-12-26-automata-tasks.md][qualification record]].
+- Start a new mission from the [[file:../../docs/automata-tasks.md][operator guide]]. Keep private state on its
+  original host. No retry, publication or user-global install is pending.
