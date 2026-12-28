@@ -21,6 +21,14 @@
      approved configuration produce equivalent effective settings and behavior.
      Verify transport-specific configuration, record sanitized resolved settings
      and tool identities, and prove unrelated ambient config cannot affect them.
+   - Register native Codex CLI Astra as a distinct OSS-scoped worker transport,
+     using explicit native model and effort, approved isolated configuration,
+     and supported native authentication. It is not Paimodex or a Dot subagent.
+     Never broaden the restricted-provider worker list or permit private repos
+     through this adapter. Prove actual model admission and receipt identity.
+   - A complete pinned Linux Automata instance in Ciel runs one real task through
+     supervised dispatch, independent verification, canonical jj landing, and
+     reconciliation; no reliance on the Mac connector remaining open.
    - Inkodex and Mustang each complete a real source-review task with explicitly
      requested and independently verified effective options, including xhigh
      where the provider supports it. An unsupported xhigh setting is refused
