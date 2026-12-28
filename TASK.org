@@ -1,0 +1,25 @@
+#+TITLE: phi9t_stack features
+
+* Features
+** TODO STACK-001 Portable supervised worker configuration
+   The same Automata CLI contract controls direct delegation and durable task
+   execution on supported hosts. Explicit worker/model, reasoning effort,
+   sandbox, working directory, timeout, output schema and session retention
+   are resolved from one instance/worker configuration and the task request.
+   Existing authorization and isolation remain intact, with no silent fallback.
+
+   Acceptance:
+   - Both delegate and task use the same validated execution request; no
+     hard-coded host, model or reasoning effort. Unsupported options fail closed.
+   - Inkodex and Mustang each complete a real source-review task with explicitly
+     requested and independently verified effective options, including xhigh
+     where the provider supports it. An unsupported xhigh setting is refused
+     or clearly reported, never described as verified.
+   - A long supervised task can finish independently of a connector response;
+     uncertain attempts reconcile without duplicate execution. Accepted results
+     retain one terminal receipt and a native session identity when applicable.
+   - Independent tests distinguish persisted and ephemeral Codex sessions;
+     preserve private history and receipt evidence, without copying credentials.
+   - Verify canonical jj mainline landing; existing worker and task tests pass.
+
+   Design: [[file:docs/rfc/0001-evidence-driven-agent-engineering.md][RFC 001]].
