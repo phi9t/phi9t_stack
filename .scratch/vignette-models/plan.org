@@ -1,0 +1,92 @@
+#+title: Compose the Vignette owner workspace
+#+TODO: TODO ACTIVE BLOCKED | DONE
+
+* BLOCKED VIG-056 Select the model owners
+** Decisions
+Keep the existing spec profile small. A separate semantic profile groups
+the language checkout and its five consumers. Use their existing catalog
+boundaries and leave private provider definitions with their owners.
+** Tasks
+*** DONE Resolve the selected checkouts
+:PROPERTIES:
+:OWNER: VIG-056 integration
+:END:
+Verify the complete selection with a synthetic inventory. Reject an
+incomplete inventory before producing a workspace. Check local gates and
+record the exact candidate before mainline review.
+
+** Verification
+The new test failed on a missing profile and passed with all six owners.
+All 17 protocol tests, formatting, lint, typing, ShellCheck, vendor and
+package validation passed. An authorized worker verified the real catalog
+and all six pinned mirror folders with offline hydrate. The profile
+selects checkouts without installing the models or the language.
+
+** Local integration
+The integration owner rebased the two profile commits onto
+=f215801681155fa8ae3d4d1c291bf29c5149c492=. The observed upstream
+main matched that base. The original input is
+=018c42b300e1dcab38ef064b17c7e084bff0f965=. The merged verification
+table retains both worker journeys and names the profile test.
+
+At =58ff45e2643f137687563b15d8916cfb394de5c6= all 17 protocol tests,
+Ruff checks, typing, ShellCheck, vendor and package checks passed.
+The two worker observation tests passed with the task language checkout.
+Both models terminated across 45 and 23 reachable states respectively.
+These checks cover the selector and the preserved worker behavior.
+
+** Resume
+:PROPERTIES:
+:OWNER: VIG-056 integration
+:END:
+The user requested local integration. The =vig-056-profile= bookmark
+selects the rebased candidate. Run =./scripts/verify.sh= in a context
+that permits the stock tests to create their disposable Git fixtures.
+The current workspace requires colocated jj for repository changes.
+If the full gate passes, recheck the base and fast-forward local main.
+Refresh the checks if either tip moves. Keep publication separate.
+
+** Follow-up on the new local main
+The local mainline advanced two commits beyond the checked GitHub base.
+The integration owner retained the first candidate at
+=vig-056-profile-first-verify= and rebased the profile onto
+=9809219d73e27073d07632e4f3f32f79fb0c511a=. The product revision
+=f3fef73f2ab43ce65c0bb3dbb5b3932006df6ad2= keeps the new ledger and
+cohort checks. The profile adds a single verification row and preserves
+the existing table. The profile and protocol test bytes are unchanged.
+
+The integration at =15617adcf3b0d6635d63bc7a2e4cb6d49e40732a= passed
+all 17 protocol tests, the three observation tests and all three worker
+models. Their state counts were 45, 23 and 9. Formatting, lint, typing,
+ShellCheck, vendor and package checks passed. The selected suite passed
+179 tests with no skips. The raw Git fixture restriction still applies.
+The integration owner should use =vig-056-profile= against the current
+local mainline and rerun the full gate before landing.
+
+** Local rebase onto 689fd86f
+:PROPERTIES:
+:OWNER: VIG-056 integration
+:END:
+The four profile changes rebased without conflicts onto local main
+=689fd86fcdd6a553966a1edd53039a7de03dce32=. The prior candidate remains
+at =vig-056-profile-pre-689fd86f=. The tested =vig-056-profile= tip is
+=e841759f68821221c152261358a25aa9680d4685=. All 378 tracked files
+matched the pin. Keep this evidence separate from the tested candidate.
+
+Formatting, lint, typing, ShellCheck, vendor and package checks passed.
+Of 256 stock tests, 198 passed directly and two through the authorized
+worker. These include the 17 protocol and 21 task tests. All 23 installer
+tests passed on rerun with the expected file modes in private scratch.
+After the combined run timed out, the four process tests passed in a
+separate run. All four worker models passed.
+
+*** BLOCKED Complete the stock verification gate
+:PROPERTIES:
+:OWNER: VIG-056 integration
+:END:
+The user requires jj for every fixture. The outstanding 56 cases exercise
+landing, mainline, release, vendor sync and history checks with raw Git
+writes. Keep local main unchanged. The repository owner needs to support
+these cases under the jj restriction with full behavioral coverage.
+Run the complete =./scripts/verify.sh= on the current candidate before
+any fast-forward and repeat verification if the base or candidate moves.
