@@ -880,6 +880,29 @@ def _sync_one(
 # ---------------------------------------------------------------------------
 
 
+class UnsupportedWorkerLauncher(ValueError):
+    """An env-based Python shim requires a declared managed runtime."""
+
+
+def _worker_launcher(executable: str) -> list[str]:
+    """Keep Python worker shims on the runtime that started Automata."""
+    try:
+        with open(executable, "rb") as stream:
+            shebang = stream.readline(128).strip()
+    except OSError:
+        return [executable]
+    parts = shebang[2:].split() if shebang.startswith(b"#!") else []
+    if parts == [b"/usr/bin/env", b"python3"]:
+        return [sys.executable, executable]
+    if parts[:1] == [b"/usr/bin/env"] and any(
+        re.fullmatch(rb"python(?:[0-9]+(?:\.[0-9]+)*)?", part) for part in parts[1:]
+    ):
+        raise UnsupportedWorkerLauncher(
+            "unsupported Python worker launcher; install the managed env-python3 shim"
+        )
+    return [executable]
+
+
 def _discover_workers() -> list[dict[str, Any]]:
     pmx = shutil.which("paimodex")
     workers = [
@@ -893,16 +916,26 @@ def _discover_workers() -> list[dict[str, Any]]:
     ]
     pdx = shutil.which("pdx")
     reported: dict[str, tuple[str, str]] = {}
+    fallback = ("-", "unavailable" if pdx else "missing_pdx")
     if pdx:
-        proc = subprocess.run(
-            [pdx, "status"], capture_output=True, text=True, timeout=20
-        )
-        if proc.returncode == 0:
+        try:
+            proc = subprocess.run(
+                [*_worker_launcher(pdx), "status"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=20,
+            )
+        except UnsupportedWorkerLauncher:
+            fallback = ("-", "unsupported_launcher")
+            proc = None
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
+            proc = None
+        if proc is not None and proc.returncode == 0:
             for line in proc.stdout.splitlines():
                 parts = line.split()
                 if len(parts) >= 5 and parts[1] in AUTHORIZED_WORKERS:
                     reported[parts[1]] = (parts[0], parts[-1])
-    fallback = ("-", "unavailable" if pdx else "missing_pdx")
     for name in ("inkodex", "dsrv", "qwendo", "mustang"):
         model, status = reported.get(name, fallback)
         workers.append(
@@ -956,12 +989,16 @@ def _build_worker_cmd(
         exe = shutil.which("paimodex")
         if not exe:
             return None, None, "paimodex not found on PATH"
+        try:
+            launcher = _worker_launcher(exe)
+        except UnsupportedWorkerLauncher as exc:
+            return None, None, str(exc)
         cmd = [
-            exe,
+            *launcher,
             "codex",
             "exec",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--dangerously-bypass-hook-trust",
+            "--sandbox",
+            "workspace-write",
             "--ephemeral",
             "--skip-git-repo-check",
         ]
@@ -974,6 +1011,10 @@ def _build_worker_cmd(
     pdx = shutil.which("pdx")
     if not pdx:
         return None, None, "pdx not found on PATH"
+    try:
+        launcher = _worker_launcher(pdx)
+    except UnsupportedWorkerLauncher as exc:
+        return None, None, str(exc)
     resolved_model = next(
         (
             w["model"]
@@ -985,12 +1026,12 @@ def _build_worker_cmd(
     if not resolved_model or (model and model != resolved_model):
         return None, None, "requested worker and model are not live together"
     cmd = [
-        pdx,
+        *launcher,
         "exec",
         "-m",
         resolved_model,
-        "--dangerously-bypass-approvals-and-sandbox",
-        "--dangerously-bypass-hook-trust",
+        "--sandbox",
+        "workspace-write",
         "--ephemeral",
         "--skip-git-repo-check",
         prompt,
@@ -1125,6 +1166,11 @@ def _run_supervised_delegation(
     run_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
     run_identity = run_dir.lstat()
     root, worker_env, trace = _worker_estate(run_dir)
+    if cmd[0] == sys.executable:
+        trace["launcher_mode"] = "managed_python"
+        trace["launcher_python_version"] = ".".join(map(str, sys.version_info[:3]))
+    else:
+        trace["launcher_mode"] = "executable"
     resolved_model, model_flags = _sanitize_text(resolved_model or "default")
 
     # Worker wrappers may reset XDG paths before starting their tool shells.

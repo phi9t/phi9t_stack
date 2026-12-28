@@ -1052,6 +1052,30 @@ with patch.object(automata, "_read_inspect_record", publish_on_miss):
         self.runs_dir.symlink_to(moved, target_is_directory=True)
         check_refusal("path_not_contained")
 
+    def test_receipt_records_worker_launcher_without_host_path(self):
+        fake = self.tmp / self.WORKER
+        self.env["PATH"] = str(self.tmp) + os.pathsep + self.env["PATH"]
+        for header, body, expected in (
+            ("#!/usr/bin/env python3", "print('fixture')", "managed_python"),
+            ("#!/bin/sh", "echo fixture", "executable"),
+        ):
+            with self.subTest(expected=expected):
+                fake.write_text(header + "\n" + body + "\n")
+                fake.chmod(0o700)
+                result = self._cli(
+                    "delegate", "--worker", self.WORKER, "--json", "--", "fixture"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                receipt = json.loads(result.stdout)
+                self.assertEqual(receipt["launcher_mode"], expected)
+                if expected == "managed_python":
+                    self.assertEqual(
+                        receipt["launcher_python_version"],
+                        ".".join(map(str, sys.version_info[:3])),
+                    )
+                else:
+                    self.assertNotIn("launcher_python_version", receipt)
+
     def test_delegate_allowlist_redaction_ledger_and_inspect(self) -> None:
         # Unauthorized worker is refused
         bad = self._cli("delegate", "--worker", "rogue", "--", "echo hi")
@@ -1271,21 +1295,46 @@ with patch.object(automata, "_read_inspect_record", publish_on_miss):
         self._worker_result(good, inner=2)
         self.assertEqual(self._cli(*args).returncode, 2)
 
-    def test_supervisor_timeout_overrides_inner_usage_error(self):
-        self._worker(
-            "import time\n"
-            "print(json.dumps({'exit_code': 2}), flush=True)\n"
-            "time.sleep(30)\n"
-        )
+    def _supervisor_timeout_result(self, body, *, gate_on_print):
+        """Run audit with timeout=1; optionally gate the first deadline on a marker.
+
+        With gate_on_print, the harness intercepts only the supervisor's first
+        communicate(timeout=1): it waits (bounded) until the worker has flushed
+        its line and touched estate/tmp/printed, then raises TimeoutExpired.
+        The supervisor's real killpg/collect path still runs, so receipt
+        collection is exercised exactly as on a genuine timeout, but the
+        output-before-deadline ordering no longer depends on interpreter
+        startup racing the 1s deadline.
+        """
+        self._worker(body)
         harness = """
-import automata, sys
+import subprocess, sys, time
+from pathlib import Path
+import automata
 run = automata._run_supervised_delegation
 def short_timeout(**kwargs):
     kwargs["timeout"] = 1
     return run(**kwargs)
 automata._run_supervised_delegation = short_timeout
-sys.exit(automata.main())
 """
+        if gate_on_print:
+            harness += f"""
+_orig_communicate = subprocess.Popen.communicate
+_gated = False
+def gated_communicate(self, input=None, timeout=None):
+    global _gated
+    if timeout == 1 and not _gated:
+        _gated = True
+        deadline = time.monotonic() + 10
+        while not list(Path({str(self.runs_dir)!r}).glob("*/estate/tmp/printed")):
+            if time.monotonic() > deadline:
+                break
+            time.sleep(0.01)
+        raise subprocess.TimeoutExpired(self.args, timeout)
+    return _orig_communicate(self, input=input, timeout=timeout)
+subprocess.Popen.communicate = gated_communicate
+"""
+        harness += "sys.exit(automata.main())\n"
         result = _run(
             [
                 sys.executable,
@@ -1305,10 +1354,33 @@ sys.exit(automata.main())
         self.assertEqual(result.returncode, 1, result.stderr)
         error = json.loads(result.stderr)
         self.assertEqual(error["verdict"], "timeout")
-        run = self.runs_dir / error["supervision_run_id"]
-        receipt = json.loads((run / "receipt.json").read_text())
+        receipt = json.loads(
+            (self.runs_dir / error["supervision_run_id"] / "receipt.json").read_text()
+        )
         self.assertTrue(receipt["timed_out"])
+        self.assertEqual(receipt["exit_code"], 124)
+        if gate_on_print:
+            marker = self.runs_dir / error["supervision_run_id"] / "estate/tmp/printed"
+            self.assertTrue(marker.is_file(), "worker did not reach output gate")
+        return receipt
+
+    def test_supervisor_timeout_overrides_inner_usage_error(self):
+        receipt = self._supervisor_timeout_result(
+            "import signal\n"
+            "print(json.dumps({'exit_code': 2}), flush=True)\n"
+            "Path('tmp/printed').touch()\n"
+            "while True: signal.pause()\n",
+            gate_on_print=True,
+        )
         self.assertEqual(receipt["inner_exit_code"], 2)
+
+    def test_supervisor_timeout_without_output_has_no_inner_exit_code(self):
+        # The worker waits indefinitely and cannot emit an inner outcome.
+        receipt = self._supervisor_timeout_result(
+            "import signal\nwhile True: signal.pause()\n",
+            gate_on_print=False,
+        )
+        self.assertNotIn("inner_exit_code", receipt)
 
     def test_delegated_collection_round_trips(self):
         self._worker_cli()

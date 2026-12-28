@@ -1,0 +1,14 @@
+#+TITLE: Portable worker execution
+#+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
+* ACTIVE Portable Automata worker transport
+** Outcome
+The managed runtime supplies Python worker discovery and dispatch consistently, without disabling worker sandbox or trust checks. Promote only after independent tests and platform qualification.
+** Tasks
+*** DONE Reproduce interpreter mismatch and status timeout
+- Three regression fixtures failed on the original implementation.
+*** DONE Correct candidate and verify supervised worker route
+- Six focused tests passed. Independently verified artifact-producing calls from three distinct custom workers on the candidate.
+*** BLOCKED Complete mainline and Linux qualification
+- Previous candidate passed 45 focused Automata/discovery/portability tests. Independent review identified three findings: invalid UTF-8, ambiguous Python shim declarations, and launcher receipt evidence. New failing cases were reproduced and all seven focused tests passed after correction. Rerun the owning repository's static gate and relevant full modules; full repository raw Git fixtures remain excluded under the jj-only rule. Test real Linux provider/worker paths. Do not equate Mac discovery or synthetic inference with live cluster training.
+** Resume
+- Review the exact candidate and full tests before normal mainline integration. Bootstrap a managed runtime on each approved Linux host; use the same provider contract, identity, artifact and cleanup gates. No global installation or access changes in this task.

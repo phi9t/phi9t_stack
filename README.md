@@ -98,6 +98,10 @@ Releases identify the
 exact source commit, include file hashes and modes, and exercise the actual
 bundled installer before promotion. Local checkout installation remains supported.
 
+### Automata supervisor launch
+
+Launch the supervisor CLI with the bundled `scripts/automata` entrypoint. It selects a uv-managed Python 3.13+ interpreter explicitly, so pdx worker discovery and execution use the same managed runtime instead of whatever `python3` is first on PATH, and it refuses before dispatch when uv or the selected runtime is unavailable. The base library in `scripts/automata.py` remains Python 3.9 compatible for direct use. The launcher resolves its own repository root, uses no absolute host paths, and never downloads a toolchain. Provision the managed runtime before invoking it.
+
 The installer requires Python 3.9+ in a managed uv environment and a POSIX
 filesystem. It has no third-party Python runtime dependencies. For source
 development, use uv 0.7.8+ and the committed `pyproject.toml` and `uv.lock`:

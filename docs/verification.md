@@ -29,6 +29,26 @@ Development tools may download during setup. Tests do not contact a network serv
 modify the user's agent root. A standalone installation bundle still needs only
 managed Python; its users do not need the source development tools.
 
+### Portable Automata qualification
+
+On an approved fresh checkout, provision the selected managed Python 3.13+
+and pinned development tools before running the portability checks. For example,
+from the checkout root, with a locally available locked dependency cache:
+
+```sh
+uv sync --offline --locked --managed-python --python '>=3.13' --no-python-downloads
+./scripts/automata workers --json
+AUTOMATA_REQUIRE_MANAGED_TEST=1 .venv/bin/python -m unittest -v tests.test_automata tests.test_worker_discovery tests.test_worker_portability tests.test_automata_launch tests.test_stack tests.test_focused tests.test_automata_task tests.test_task_contract tests.test_protocol tests.test_job tests.test_probe
+```
+
+The worker listing proves discovery, not actual model execution. The isolated
+fixture suite covers the managed launcher, timeout with and without inner
+outcome, task-ledger recovery, packaging and protocol checks; a skipped real-uv
+fixture must be reported separately in an ordinary development run; this explicit qualification command requires it to pass. This scoped gate is not the full repository
+source gate, a Linux deployment, or a live fleet qualification. Run the
+existing `scripts/verify-worker-estates.sh` with a trusted Vignette checkout for
+the separate formal model and executable observation gate.
+
 Run module-level fault tests from their source owner root. The normal source
 gate already selects the repository root. The copied bundled-installer corpus
 also selects its own root and asserts that the imported `scripts.stack` is the
@@ -41,7 +61,8 @@ outside the normal source gate.
 | Journey | Starting state and action | Observable proof and refusal | Automated exercise |
 |---|---|---|---|
 | Admit repository tasks | Import a cyclic graph, ambiguous JSON, invalid rules and a valid forward reference. | Reject malformed plans before dispatch. Every task requires an independent hard check. | `tests/test_task_contract.py` |
-| Discover workers | List isolated missing and installed executables with successful and failed transport reports. | Distinguish PATH presence, preserve workers/v1 and never launch a worker. | `tests/test_worker_discovery.py` |
+| Launch managed Automata runtime | Invoke `scripts/automata` from a foreign directory with an unrelated Python first on PATH. | Explicit pre-provisioned managed Python 3.13+; no implicit downloads; missing uv or runtime refuses before dispatch. Real uv fixture distinguishes availability from model inference. | `tests/test_automata_launch.py` |
+| Discover workers | List isolated missing and installed executables with successful and failed transport reports. | Distinguish PATH presence, preserve workers/v1 and never launch a model inference. Check Python shim interpreter selection, timeout refusal and sandboxed worker argv. | `tests/test_worker_discovery.py`, `tests/test_worker_portability.py` |
 | Inspect and claim repository tasks | Compare board and history on indexed and legacy ledgers; inspect through a read-only connection and bound SQLite work with unrelated history present. | Keep ordered attempts, events and reports unchanged. Do not migrate legacy ledgers or scan unrelated attempts for an explicit claim. | `tests/test_automata_task.py` |
 | Recover repository work | Race owners, interrupt dispatch and verification, change saved worker files and retry a rejected attempt. | Keep uncertain runs on hold. Restore verification on frozen bytes. A perfect score cannot override a hard failure. Release only accepted inputs. | `tests/test_automata_task.py`, `uv run --locked python tests/qualify_automata_tasks.py`, `Observations.test_task_acceptance`, [examples](../examples/automata-tasks/README.md), [host trial](evidence/2026-12-26-automata-tasks.md) |
 | Read a torn ledger | Interrupt a finish during JSON or UTF-8 output, inspect the retained receipt, then complete the line. | JSON and table views report `incomplete_tail`, preserve unknown starts and show one finish after recovery. Invalid terminated records fail. Neither view writes the ledger. | `AutomataCliTests.test_torn_ledger_tail_preserves_read_only_recovery` |

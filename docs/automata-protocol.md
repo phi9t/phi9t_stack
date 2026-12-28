@@ -93,6 +93,8 @@ string, and an unknown version all fail.
 
 ## Worker execution
 
+When deploying Automata, launch the CLI with its managed Python runtime through `scripts/automata`, which resolves the checkout root and selects a uv-managed Python 3.13+ interpreter explicitly, and refuses before dispatch when that runtime is unavailable. The base library remains Python 3.9 compatible for direct use. Python worker launchers with an env-python3 shebang use that same interpreter for discovery and execution, rather than an unrelated system Python. Other executables retain their own launch semantics. Recognized env-based Python shims with explicit interpreter versions, flags or ambiguous interpreter names are refused until the managed shim is installed; Automata does not silently reinterpret those declarations. A missing, timed-out or invalid UTF-8 status probe does not establish worker availability. Codex workers request the workspace-write sandbox and retain ordinary approval and hook-trust checks. A successful worker status report is not proof of model inference or artifact delivery. New run receipts record the requested launcher mode and, for managed Python, its version without recording host interpreter paths; this does not establish the runtime used by downstream worker subprocesses.
+
 Use the same supervisor for a scoped prompt and for collection commands
 with `--via`. Supply absolute paths to authorized inputs. For example,
 
