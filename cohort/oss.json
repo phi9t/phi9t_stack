@@ -218,6 +218,14 @@
       "default_bookmark": "main",
       "transport": "https",
       "url": "https://github.com/meta-pytorch/monarch.git"
+    },
+    {
+      "name": "codex",
+      "boundary": "oss",
+      "group": "reference",
+      "default_bookmark": "main",
+      "transport": "ssh",
+      "url": "git@github.com:phi9t/codex.git"
     }
   ]
 }
