@@ -1,7 +1,7 @@
 # Git-tracked Org plans
 
-Use one tracked `.scratch/<feature>/plan.org` for a local effort that needs
-a durable plan or handoff. Use the project's existing path when it has one.
+Use the repository's `TASK.org` (or its existing tracker path) for durable
+feature plans and handoffs. Do not create `.scratch/<feature>/plan.org` files.
 Keep the outcome, decisions, tasks, and resume instructions in the same
 file. Follow the repository's tracker and publication policy.
 

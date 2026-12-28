@@ -1,7 +1,7 @@
 # Issue tracker
 
-Use one Git-tracked Org file at `.scratch/<feature>/plan.org` for a new
-local plan, spec, and task list. Follow the [Org plan lifecycle](../../skills/phi9t/references/org-plans.md).
+Use the repository's `TASK.org` for substantial features and durable plans.
+Do not create per-feature `.scratch/<feature>/plan.org` files. Follow the [Org plan lifecycle](../../skills/phi9t/references/org-plans.md).
 Read and update existing Markdown records in place for work they already own.
 
 ## Wayfinding operations

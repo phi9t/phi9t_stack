@@ -85,7 +85,7 @@ verification and installation state separately.
 
 ### Issue tracker
 
-Track new local plans, specs, and tasks in `.scratch/<feature>/plan.org`.
+Track substantial features and durable plans in `TASK.org` (do not create `.scratch/<feature>/plan.org` files).
 Read `docs/agents/issue-tracker.md` before creating, updating, or handing off
 a plan.
 
