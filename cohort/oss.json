@@ -35,6 +35,14 @@
       "url": "git@github.com:phi9t/insula.git"
     },
     {
+      "name": "pelagos",
+      "boundary": "oss",
+      "group": "substrate",
+      "default_bookmark": "main",
+      "transport": "https",
+      "url": "https://github.com/phi9t/pelagos.git"
+    },
+    {
       "name": "westphalia",
       "boundary": "oss",
       "group": "substrate",

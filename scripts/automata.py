@@ -627,7 +627,7 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
     if parent_id != _rev_id(repo_dir, default_bm):
         errors.append("canonical checkout differs from local bookmark")
     staging = repos_root.parent / "work" / "integration" / name
-    if staging.is_dir() and staging.resolve() == staging:
+    if staging.resolve() == staging and (staging / ".jj").is_dir():
         tip = _rev_id(staging, default_bm)
         if not tip or not parent_id or not _is_ancestor(repo_dir, tip, parent_id):
             errors.append("unlanded integration bookmark")
@@ -2727,7 +2727,8 @@ def _land_locked(args, dest, source, branch):
         return old
 
     old = clean()
-    if source.is_dir():
+    staged = (source / ".jj").is_dir()
+    if staged:
         target = _rev_id(source, branch)
     else:
         target = _rev_id(dest, args.revision)
@@ -2735,7 +2736,7 @@ def _land_locked(args, dest, source, branch):
         print("revision does not match the selected landing", file=sys.stderr)
         return 1
     if args.apply and target != old:
-        if source.is_dir():
+        if staged:
             remote = "staging-" + uuid.uuid4().hex
             checked("git", "remote", "add", remote, str(source))
             try:
@@ -2755,7 +2756,7 @@ def _land_locked(args, dest, source, branch):
             return 1
         checked("bookmark", "set", branch, "-r", target)
         checked("new", target)
-        if source.is_dir():
+        if staged:
             checked("bookmark", "delete", "candidate/" + remote)
     landed = clean() == target
     print(json.dumps(dict(repo=args.repo, revision=target, canonical=str(dest), landed=landed)))

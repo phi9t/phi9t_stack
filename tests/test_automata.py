@@ -473,6 +473,10 @@ with ExitStack() as stack:
         self.assertFalse(data["ok"])
         self.assertIn("must use ssh", data["results"][0]["error"])
 
+    def test_ephemeral_repo_root_is_rejected(self):
+        self.env["AUTOMATA_REPOS_ROOT"] = str(self.tmp / "automata/work/integration")
+        self.assertNotEqual(self._cli("list").returncode, 0)
+
     def test_canonical_landing(self):
         self.assertEqual(self._cli("sync").returncode, 0)
         dest = self.repos_root / "demo_oss"
@@ -2208,7 +2212,8 @@ subprocess.Popen.communicate = gated_communicate
         self.assertIn("pattern-engine", names)
         self.assertIn("joint-dispatch", names)
         self.assertIn("glamour", names)
-        self.assertEqual(len(names), 26)
+        self.assertIn("pelagos", names)
+        self.assertEqual(len(names), 27)
 
     def test_audit_fails_on_unsynced_bookmark_and_wrong_origin_url(self):
         bare = _make_local_origin(self.tmp, "strict_repo", "main", env=self.env)
