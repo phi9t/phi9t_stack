@@ -128,9 +128,9 @@
       "commit": "dc596cc050ee187d0a3d67360e764e4c8238f543",
       "files": {
         "LICENSE": "bc957ca6bee02792566a1a028d105e02e247c6e77cf057061674273da77b200e",
-        "agents/poteto-agent.md": "369065b46c217a5898cb1a400652c3399449252f4d5dbf8937eb8d4922d3cf6b",
+        "agents/poteto-agent.md": "979f18abd000d185a0b4c41a2a4111c0910596a7f5c81cbb571885bc721b2bf7",
         "architect/SKILL.md": "aea83d7aa109eb73402182701b14c289844663ad9c8f959fedbef2df66787ce0",
-        "arena/SKILL.md": "24366948a9546dcb7dfc15a5cf7a4571edd917a8c1efef060b458a0fad608053",
+        "arena/SKILL.md": "1f4565c569cb425632b9b98e91fbd8a1e7e303065224ecfc4e22e55dcd0a9399",
         "automate-me/SKILL.md": "ffdb2db6d56b29518f50837d4e5d9194034bb3a767d77eb76efe82351ab1489c",
         "benchmark-checklist/SKILL.md": "5ab088303b9c2da2f08db3e6d9d8189c196bb004c43e8db325a1c7038476f6c8",
         "blast-radius/SKILL.md": "4248d03e22365207d2e5f90c9542720f80a88a6b42fd542ef88dde3cf9f9223f",
@@ -150,23 +150,23 @@
         "maintain-verification-skill/SKILL.md": "515c0eaa054b3f6be1b1fb06f2c2f173c80fddb58bbcac57576f89c479bc68e8",
         "no-comments/SKILL.md": "054a46f2662c725add02d9e0440d8dcb4351f3bd0afcf797acc22a501b527b54",
         "no-prose/SKILL.md": "95434ab1187858c5f8025a2186d8dbef1b0791d3ea184e246fc1e6b8bbb8d070",
-        "poteto-mode/SKILL.md": "7aa026dc1fad7db0ea1ff39171e6b768ee99d03a7f46d0b9cd38973511251d81",
+        "poteto-mode/SKILL.md": "bf7529dedaa9d9e7d37618bc0a52ab2d284f0d448ffeeb8b0152ec222a417490",
         "poteto-mode/playbooks/authoring-a-skill.md": "f6a13a445c360b48d6cd72780ac01955f45b82826476efe0e67c7559329407aa",
         "poteto-mode/playbooks/autonomous-run.md": "613c7b3079779ecfa27e1fb41a082711b5a1207e720b87f75c3aaa9b25aac480",
         "poteto-mode/playbooks/autopilot-full.md": "2a8856b7e11590f6faba87c11520e0a20f46c78dbfdaac5eceab48ea308bf787",
         "poteto-mode/playbooks/autopilot-stack.md": "3dc6961df12a74a917571c21de482b42939b728cb4879d1852c51fd9fbabd152",
         "poteto-mode/playbooks/babysit.md": "06fed1fa997c8899d7365fb0f21c0177084fcb8d0561841d2eca753660f63a85",
-        "poteto-mode/playbooks/bug-fix.md": "eef68686ea0128d36979c39ce88f5cd5c248eb4e58f1ca3229692b9902961170",
-        "poteto-mode/playbooks/eval.md": "196940939bf05151705705e333ef73e12beabe8c362f4a4593aa69fe6705cb9f",
-        "poteto-mode/playbooks/feature.md": "beb7b527049eab12052deac8a32e6ee7f6cf26e7ebffb3c3f5d6cead1ec7df7e",
-        "poteto-mode/playbooks/hillclimb.md": "a1d71e026d648991646533539939641f33508d5a02340f5041482ddd58116216",
+        "poteto-mode/playbooks/bug-fix.md": "6b5a4958387b6924d59dd780f8a988f7cda392a573dd8cb71d7c9d7cc5cc844c",
+        "poteto-mode/playbooks/eval.md": "15a7e33c084676d6d1623807d2f3cd852983b5978a4ecec3115c3f569122e6fa",
+        "poteto-mode/playbooks/feature.md": "d0a10908fc72931fa3694b9589421787578824b7ea0b5a3e6ed328c07999699d",
+        "poteto-mode/playbooks/hillclimb.md": "4e37407a64cc9f2854c91cb4aba723cfef83a5ceeb29d7e574bdde997952fe13",
         "poteto-mode/playbooks/investigation.md": "1009fdb6596a9c06cb93e224ec86bfb60226f2c603474c968a4f2c2983e96a69",
         "poteto-mode/playbooks/multi-phase-plan.md": "98e0ed1acc5410fd23ed52cc399346c7c3f83f9f6f7068f8cc52d95ff84ab653",
         "poteto-mode/playbooks/opening-a-pr.md": "a14cf04833cd6a3eb899fb8814759c937294d0faa3da1ef09d568f45002026b4",
         "poteto-mode/playbooks/pause-safely.md": "77968cfe5f4a71a8cd33e0ae8ffcdbd88dd693a212c240457773e6c40c96c21d",
-        "poteto-mode/playbooks/perf-issue.md": "0eb3130e34798cdc0971eb1b3582856cb81023ccab0abeb64301458660be15a1",
+        "poteto-mode/playbooks/perf-issue.md": "b22ecc41f44bcb6b34a1c236f819a725bc4c1b2a94a155b0f2be74ab3f670f57",
         "poteto-mode/playbooks/prototype.md": "7aa1f52c691c3d46d5afc527b23f90977fce869ce33573c73c81a4c7f0cde962",
-        "poteto-mode/playbooks/refactoring.md": "f11ff3c3ff0ea09d3ce2db0a3c11be3a3c11c279c04b83324723d0e0f984755b",
+        "poteto-mode/playbooks/refactoring.md": "c922604065905ec8f1fa62652b4363b7b86cdbd0ee6dc8b21e59d78f3606f569",
         "poteto-mode/playbooks/runtime-forensics.md": "79634d9bbc1a6fef3fa5c852c1c723d525f7fab45568e9637121e4afc058405f",
         "poteto-mode/playbooks/session-pickup.md": "15a6b61eeb89e2dd66ab8254f7c6807694a06eb103342983a7620f10c942ecf9",
         "poteto-mode/playbooks/shipping.md": "486a6211859eeacfc9a85c7a9d2632b7dddecad189a6b2551212ef274ef1d85c",
@@ -277,7 +277,7 @@
         "statechart/scripts/statechart.ts": "52c00116bfb1a956882f00923c14c88c560a0fb6989953da746447cae25649a6",
         "statechart/scripts/tsconfig.json": "6bb2af53f7b251328e6117cd4fb761468dc4d4b96085d31a19304ccb73c32cc1",
         "statechart/scripts/worker.ts": "9a2ef071a41d68a93d67b4723558307d09bfbf9ff7c17591d5d797710a589f58",
-        "swarm/SKILL.md": "8558089df5320e4ddf61126ca3d638404341584c8307dd6d20f8984e5ae3bbd1",
+        "swarm/SKILL.md": "2285aa4e4d55c425ccd0e9da1942300ac6dcca6c90510dd37e575b983dac3a5e",
         "tdd/SKILL.md": "eeb868e2dfebee528d730a67d7b17498fac4bb85dec2e38bc5c5176aca4d5d2f",
         "teach/SKILL.md": "2c17f3c0a79536ca2fa3c20983def027ffd8abb4063d9bb3c97778b77557600d",
         "technical-writing/SKILL.md": "0a620885599cdde5a0a31fa39878144c10f61c894b56bf4a9ff779496e718b14",
@@ -550,6 +550,72 @@
           "new": "- Check host load with `uptime` and core count with `nproc` on Linux or `sysctl -n hw.logicalcpu` on macOS. Record competing work and its effect on the decision.",
           "old": "- Check the load average with `uptime` and the core count with `nproc`. If the machine is busy, find out what is running. If you cannot stop it, interleave the sides so both see the same noise, and say so in the report.",
           "path": "benchmark-checklist/SKILL.md"
+        },
+        {
+          "new": "is_background: true\n---",
+          "old": "is_background: true\nmodel: claude-opus-5-5-xhigh-fast\n---",
+          "path": "agents/poteto-agent.md",
+          "reason": "Use session capability discovery and host/Automata model defaults instead of hardcoded Cursor model slugs."
+        },
+        {
+          "new": "3. Pick runners from the host's authorized, configured models or worker profiles via session capability discovery (never hardcoded model slugs). Use distinct authorized model families when available; omit `model` to inherit the parent model when running homogeneous candidates. If the host rejects a requested model, fall back only to another authorized model or drop the seat while keeping at least two runners, and say so. Spawn more for multiple design directions, and repeat one model when the work is generation-bound, not judgment-sensitive. Pick each subagent's reasoning level per the Subagents section of the **poteto-mode** skill.",
+          "old": "3. Pick the runners from the `arena runners` line in `~/.cursor/rules/pstack-models.mdc`, by default `claude-fable-5-2-high`, `claude-opus-5-5-high-fast`, and `gemini-4-neon-xhigh`. An `auto` or `inherit-parent` entry is the parent model, so omit `model` and spawn `generalPurpose`. If the Task tool rejects a slug, use the nearest valid slug of the same family or drop the seat, keep at least two runners, and say so. Families go by prefix, and the longest match wins: `claude-fable-*`, `claude-*`, and `gemini-*`, after dropping a leading `cursor-`. Any other slug's family is its text before the first hyphen. Spawn more for multiple design directions, and repeat one model when the work is generation-bound, not judgment-sensitive. Pick each subagent's reasoning level per the Subagents section of the **poteto-mode** skill.",
+          "path": "arena/SKILL.md",
+          "reason": "Remove hardcoded Cursor model slugs (including gemini-4-neon-xhigh) in favor of host capability discovery and authorized worker profiles."
+        },
+        {
+          "new": "After all Phase B candidates complete, spawn one readonly judge using an authorized host model from another vendor or family when available (discovered from the host's configured models/worker profiles, never hardcoded). If no cross-vendor authorized model is available, omit `model` to use the host default or skip the judge and say so. While you read in Phase D, the judge scores each candidate, by path label, on each rubric criterion and recommends a base.",
+          "old": "After all Phase B candidates complete, spawn one readonly judge from the `arena cross-judge pool` line in `~/.cursor/rules/pstack-models.mdc`, by default `claude-opus-5-5-high-fast`, `gemini-4-neon-xhigh`. The judge is never from the parent's vendor, and Fable counts as Claude for that check, so use the first entry from another vendor. An `auto` or `inherit-parent` entry is the parent model. If you do not know the parent's model, use the first real slug and say that the vendor check did not run. If the Task tool rejects a slug, use the nearest valid slug of the same family, then the next such entry, or skip the judge, and say so. While you read in Phase D, the judge scores each candidate, by path label, on each rubric criterion and recommends a base.",
+          "path": "arena/SKILL.md",
+          "reason": "Remove hardcoded cross-judge model slugs in favor of authorized host capability discovery."
+        },
+        {
+          "new": "**Defaults for every `Task` call.** `run_in_background: true`, agent mode (readonly strips MCP), file pointers not inlined context, and session capability discovery instead of hardcoded model tables. Use the host's configured default model or authorized Automata worker profile for each role (omit `model` to inherit the parent model unless the user or host policy specifies an authorized worker/model). Never invent or pass unapproved model slugs.\n\n**Match the effort to the job.** Choose a supported reasoning level for the selected authorized model: higher effort for subtle architecture, debugging, or verification; lower effort for routine mechanical edits. If the host or worker profile rejects a requested model or effort level, never pass it again; fall back only to an authorized default and say so.",
+          "old": "**Defaults for every `Task` call.** `run_in_background: true`, agent mode (readonly strips MCP), file pointers not inlined context, and an explicit model per role, Project workers included. `/setup-pstack` writes `~/.cursor/rules/pstack-models.mdc`, whose per-role lines override the defaults below and the role models in the routed skills (`arena`, `swarm`, `interrogate`). A role with no line keeps its default. A line of `inherit-parent` or `auto` runs the role on the parent model, so omit `model` and spawn `generalPurpose`, because `poteto-agent` defaults to Opus 5.5. Each code playbook reads its own line (`feature, refactoring`, `bug-fix`, `perf-issue`, or `hillclimb`), prose and judgment read `judgment and prose`, and trivial mechanical edits read `swarm workers`. If the rule has no `# defaults: 3` line, an older setup wrote it. Keep honoring its lines, and tell the user once per session to rerun `/setup-pstack`.\n\n- Code, prose, and judgment: `claude-opus-5-5-xhigh-fast`.\n- Trivial mechanical edits: `claude-opus-5-5-high-fast`.\n- Diverse review and design panels: one runner each on `claude-fable-5-2-high`, `claude-opus-5-5-high-fast`, and `gemini-4-neon-xhigh`.\n\n**Fable 5.2 is an exception.** It runs outside a panel only when the user named it for this task or two Opus 5.5 xhigh runs of the same brief failed its check. Say which. Difficulty alone never qualifies.\n\n**Match the model to the job.** Start from the role's line or default, keep its family, and set the level the job needs. The `/setup-pstack` budget sets each role's starting level. Panel seats keep their listed level. Raise any other role one step, up to xhigh, for the hardest or subtlest work, lower it one step for judgment, and two or more steps for routine work. No role runs above xhigh. Opus 5.5 always runs its `-fast` slug. Verification always runs on the `swarm workers` model, `claude-opus-5-5-high-fast` by default. A Gemini seat runs at `gemini-4-neon-xhigh` unless its line names another level. If the Task tool rejects a slug, never pass it again. Fall back to the role's line or default, then the calling skill's fallback, then the closest valid slug of the same family, then omit `model`. Say so.",
+          "path": "poteto-mode/SKILL.md",
+          "reason": "Replace Cursor-specific hardcoded model table (Opus/Fable/Neon slugs) with host session capability discovery and authorized worker profiles."
+        },
+        {
+          "new": "3. Pick the worker model from the host's configured default or authorized worker profiles (omit `model` to inherit the parent model unless the user specifies an authorized model). For a model race, name each arm's authorized model up front. If the host rejects a requested model, fall back only to an authorized default and say so. Pick each subagent's reasoning level for the job, per the Subagents section of the **poteto-mode** skill.",
+          "old": "3. Pick the worker model from the `swarm workers` line in `~/.cursor/rules/pstack-models.mdc`. If the rule or that line is missing, use `claude-opus-5-5-high-fast`. For `auto` or `inherit-parent`, omit `model` so the workers run on the parent model. If the Task tool rejects a slug, use the default and say so. If it rejects the default, use the closest valid slug of the same family from its error message. For a model race, name each arm's model up front. Pick each subagent's reasoning level for the job, per the Subagents section of the **poteto-mode** skill.",
+          "path": "swarm/SKILL.md",
+          "reason": "Replace Cursor pstack-models.mdc and hardcoded Opus slug with host/Automata worker profile discovery."
+        },
+        {
+          "new": "Delegate implementation to a subagent using your configured authorized model with a specific scope.",
+          "old": "Delegate implementation to a subagent using your configured bug-fix model (default `claude-opus-5-5-xhigh-fast`) with a specific scope.",
+          "path": "poteto-mode/playbooks/bug-fix.md",
+          "reason": "Remove hardcoded Cursor model default."
+        },
+        {
+          "new": "An agent that only dispatches, polls, or packs results uses a lower-effort setting on an authorized worker model.",
+          "old": "An agent that only dispatches, polls, or packs results runs on `claude-opus-5-5-medium-fast`.",
+          "path": "poteto-mode/playbooks/eval.md",
+          "reason": "Remove hardcoded Cursor model default."
+        },
+        {
+          "new": "Delegate code-writing to a subagent using your configured authorized model with a specific scope",
+          "old": "Delegate code-writing to a subagent using your configured feature model (default `claude-opus-5-5-xhigh-fast`) with a specific scope",
+          "path": "poteto-mode/playbooks/feature.md",
+          "reason": "Remove hardcoded Cursor model default."
+        },
+        {
+          "new": "Hand the change to a subagent using your configured authorized model with a tight scope.",
+          "old": "Hand the change to a subagent using your configured hillclimb model (default `claude-opus-5-5-xhigh-fast`) with a tight scope.",
+          "path": "poteto-mode/playbooks/hillclimb.md",
+          "reason": "Remove hardcoded Cursor model default."
+        },
+        {
+          "new": "Delegate implementation to a subagent using your configured authorized model.",
+          "old": "Delegate implementation to a subagent using your configured perf-issue model (default `claude-opus-5-5-xhigh-fast`).",
+          "path": "poteto-mode/playbooks/perf-issue.md",
+          "reason": "Remove hardcoded Cursor model default."
+        },
+        {
+          "new": "Delegate the mechanical edits to a subagent using your configured authorized model with a specific scope",
+          "old": "Delegate the mechanical edits to a subagent using your configured refactoring model (default `claude-opus-5-5-xhigh-fast`) with a specific scope",
+          "path": "poteto-mode/playbooks/refactoring.md",
+          "reason": "Remove hardcoded Cursor model default."
         }
       ],
       "path": "pstack",

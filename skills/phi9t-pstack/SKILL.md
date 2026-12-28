@@ -10,7 +10,7 @@ you write for people when working through this adapter.
 
 Vendored copy of Lauren Tan's [pstack](https://github.com/cursor/plugins/tree/dc596cc050ee187d0a3d67360e764e4c8238f543/pstack)
 0.15.51 (MIT; see [LICENSE](LICENSE)), pinned in `vendor.json`. The manifest records
-the packaging and benchmark guidance patches and excluded items (`setup-pstack`,
+the packaging, benchmark guidance and model-neutral host-discovery patches and excluded items (`setup-pstack`,
 `poteto-help`, `make-bot-ui`, `ketchup-video`, and `statechart/scripts/test`).
 Refresh the selected files with `scripts/vendor.py refresh pstack` or `scripts/vendor.py sync`.
 For explicit Poteto mode, start with [poteto-mode](poteto-mode/SKILL.md).

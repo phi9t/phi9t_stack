@@ -110,6 +110,11 @@ def validate(plan: object, workers: set[str]) -> list[dict]:
             "depends",
             "priority",
             "evaluators",
+            "model",
+            "effort",
+            "sandbox",
+            "workdir",
+            "grants",
         )
         task: dict = {"depends": [], "priority": 100, "evaluators": [], **raw}
         for key in ("id", "repo", "worker"):
@@ -118,6 +123,24 @@ def validate(plan: object, workers: set[str]) -> list[dict]:
             raise ValueError("duplicate task id")
         if task["worker"] not in workers:
             raise ValueError("unknown worker")
+        if "model" in raw:
+            _text(task["model"], "model")
+        if "effort" in raw:
+            if task["effort"] not in {"low", "medium", "high", "xhigh", "max"}:
+                raise ValueError("unsupported effort")
+        if "sandbox" in raw:
+            if task["sandbox"] not in {"read-only", "workspace-write"}:
+                raise ValueError("unsupported sandbox")
+        if "workdir" in raw:
+            _text(task["workdir"], "workdir")
+            if not os.path.isabs(task["workdir"]):
+                raise ValueError("workdir must be an absolute path")
+        if "grants" in raw:
+            if not isinstance(task["grants"], list) or any(
+                not isinstance(g, str) or g not in {"ssh", "kerberos", "proxy"}
+                for g in task["grants"]
+            ):
+                raise ValueError("grants must be a list of supported grant names")
         if not isinstance(task["base"], str) or not re.fullmatch(
             r"[0-9a-f]{40}(?:[0-9a-f]{24})?", task["base"]
         ):

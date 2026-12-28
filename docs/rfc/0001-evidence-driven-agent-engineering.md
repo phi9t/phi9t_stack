@@ -68,11 +68,11 @@ Use the existing [`automata.tasks/v1` contract](../automata-tasks.md) for coordi
 
 **Pelagos** provides native Insula lifecycle and optional embedded durable execution; Ciel supplies compute, and Vignette supports formal specification. None is a mandatory engineering layer.
 
-## 4. Discussions
+## 4. Notes and discussions
 
-Use a proposed top-level `~/automata/discussions/` for free-form human/agent collaboration, technical questions, research notes and draft RFCs. Group by repo and topic/feature/RFC ID; retain author, time, reply-to and optional task/run references. Do not force prose, code, equations, diagrams or attachments into a rigid schema.
+Use the top-level `~/automata/notes/` directory for free-form human/agent collaboration, technical questions, research notes and draft RFCs. Group by repo (`notes/<repo>/<topic>.md`) or dated topic (`notes/YYYY-MM-DD-<topic>.md`); retain author, time, reply-to and optional task/run references. Do not force prose, code, equations, diagrams or attachments into a rigid schema.
 
-Workers contribute scoped findings, reviews and draft changes independently. One RFC owner gathers contributions, updates the draft and records decisions. Promote actionable assignments into Automata and accepted RFCs into the owning repo. Discussions are durable, not disposable scratch.
+Workers contribute scoped findings, reviews and draft changes independently. One RFC owner gathers contributions, updates the draft and records decisions. Promote actionable assignments into Automata and accepted RFCs into the owning repo. Notes are durable, not disposable scratch.
 
 ## 5. Verify and land
 

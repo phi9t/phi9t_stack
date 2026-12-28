@@ -74,6 +74,11 @@ class Config:
     providers: tuple[ProviderRef, ...]
     legacy_manifest: OptionalPath = None
     legacy_boundary: OptionalText = None
+    instance_root: OptionalPath = None
+    work_dir: OptionalPath = None
+    agents_dir: OptionalPath = None
+    notes_dir: OptionalPath = None
+    cache_dir: OptionalPath = None
 
 
 @dataclass(frozen=True)
@@ -241,6 +246,38 @@ def resolve_contained_path(root: Path, rel: object, label: str) -> Path:
     return path
 
 
+def resolve_instance_path(root: Path, rel: object, label: str) -> Path:
+    """Resolve a relative path inside an instance root, rejecting symlink escapes."""
+    if (
+        not isinstance(rel, str)
+        or not rel.strip()
+        or "\\" in rel
+        or "\0" in rel
+        or ".." in rel.split("/")
+        or Path(rel).is_absolute()
+        or PureWindowsPath(rel).drive
+    ):
+        raise ContainmentError(label, "expected a contained relative path")
+    base = _canonical(root, label)
+    current = base
+    for part in Path(rel).parts:
+        if part in ("", "."):
+            continue
+        current = current / part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise ContainmentError(label, "cannot inspect path") from None
+        if stat.S_ISLNK(info.st_mode):
+            raise ContainmentError(label, "unexpected symlink")
+    resolved = _canonical(base / rel, label)
+    if not resolved.is_relative_to(base):
+        raise ContainmentError(label, "path escapes its root")
+    return resolved
+
+
 def boundary_allowed(boundary: str, allowed: Collection[str]) -> bool:
     return boundary == "oss" or (
         bool(boundary)
@@ -364,8 +401,18 @@ def _workers(data: Mapping[str, object]) -> WorkerSet:
     return frozenset(validate_identifier(w, "authorized_workers") for w in workers)
 
 
-def validate_config(raw: object) -> Config:
+def _config_path(value: object, field: str, instance_root: OptionalPath) -> Path:
+    text = _text(value, field)
+    candidate = Path(text)
+    if candidate.is_absolute() or instance_root is None:
+        return candidate
+    return resolve_instance_path(instance_root, text, field)
+
+
+def validate_config(raw: object, *, instance_root: OptionalPath = None) -> Config:
     data = _document(raw, "automata.config/v1")
+    if "instance_id" in data and data["instance_id"] is not None:
+        validate_identifier(data["instance_id"], "instance_id")
     refs = data.get("providers", [])
     if not isinstance(refs, list):
         raise SchemaError("providers", "expected a list of provider descriptors")
@@ -376,7 +423,9 @@ def validate_config(raw: object) -> Config:
             ProviderRef(
                 validate_identifier(ref.get("name"), "provider.name"),
                 validate_identifier(ref.get("boundary"), "boundary"),
-                Path(_text(ref.get("provider_manifest"), "provider_manifest")),
+                _config_path(
+                    ref.get("provider_manifest"), "provider_manifest", instance_root
+                ),
                 _workers(ref),
             )
         )
@@ -389,11 +438,18 @@ def validate_config(raw: object) -> Config:
     ]
     if len(legacy) > 1:
         raise SchemaError("legacy_manifest", "ambiguous legacy manifest")
-    home = Path.home() / "automata"
+    home = instance_root if instance_root is not None else (Path.home() / "automata")
     cohort = Path(__file__).absolute().parents[2] / "cohort"
 
     def location(key: str, default: Path) -> Path:
-        return Path(_text(data[key], key)) if key in data else default
+        return _config_path(data[key], key, instance_root) if key in data else default
+
+    def optional_location(key: str, default: OptionalPath) -> OptionalPath:
+        return (
+            _config_path(data[key], key, instance_root)
+            if key in data and data[key] is not None
+            else default
+        )
 
     return Config(
         location("repos_root", home / "repos"),
@@ -401,10 +457,23 @@ def validate_config(raw: object) -> Config:
         location("oss_manifest", cohort / "oss.json"),
         location("profiles_dir", cohort / "profiles"),
         tuple(providers),
-        Path(_text(data[legacy[0]], "legacy_manifest")) if legacy else None,
+        _config_path(data[legacy[0]], "legacy_manifest", instance_root)
+        if legacy
+        else None,
         validate_identifier(legacy[0].removesuffix("_manifest"), "boundary")
         if legacy
         else None,
+        instance_root=instance_root,
+        work_dir=location("work_dir", home / "work"),
+        agents_dir=optional_location(
+            "agents_dir", home / "agents" if instance_root is not None else None
+        ),
+        notes_dir=optional_location(
+            "notes_dir", home / "notes" if instance_root is not None else None
+        ),
+        cache_dir=optional_location(
+            "cache_dir", home / "cache" if instance_root is not None else None
+        ),
     )
 
 

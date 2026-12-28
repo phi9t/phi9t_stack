@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -31,6 +32,7 @@ from urllib.parse import urlsplit
 from automata_ops import (
     LocalFilesystemBlobStore,
     SubprocessBlobStore,
+    agents,
     estate,
     mainline,
     protocol,
@@ -295,12 +297,55 @@ class Runtime:
                     raise protocol.BoundaryDenied("worker", "worker denied by provider")
 
 
+def _detect_instance_root(config_path: Path | None) -> Path | None:
+    env_root = os.environ.get("AUTOMATA_INSTANCE_ROOT")
+    if env_root:
+        root = Path(env_root)
+        _check_root(root, "instance_root")
+        return root
+    if config_path is not None and config_path.name == "automata.json":
+        root = config_path.parent
+        _check_root(root, "instance_root")
+        return root
+    if (
+        config_path is None
+        and not os.environ.get("AUTOMATA_RUNS_DIR")
+        and REPO_ROOT.parent.name == "repos"
+        and (REPO_ROOT.parent.parent / "automata.json").is_file()
+    ):
+        root = REPO_ROOT.parent.parent
+        _check_root(root, "instance_root")
+        return root
+    return None
+
+
+def _resolve_config_source(
+    args: argparse.Namespace,
+) -> tuple[Path | None, Path | None]:
+    if args.config:
+        path = Path(args.config)
+        return path, _detect_instance_root(path)
+    env_cfg = os.environ.get("AUTOMATA_CONFIG")
+    if env_cfg:
+        path = Path(env_cfg)
+        return path, _detect_instance_root(path)
+    instance_root = _detect_instance_root(None)
+    if instance_root is not None:
+        candidate = instance_root / "automata.json"
+        if candidate.is_file():
+            return candidate, instance_root
+    legacy_default = Path.home() / ".config" / "automata" / "config.json"
+    if legacy_default.is_file():
+        return legacy_default, instance_root
+    if DEFAULT_CONFIG_PATH.is_file():
+        return DEFAULT_CONFIG_PATH, instance_root
+    return None, instance_root
+
+
 def _load_runtime_config(args: argparse.Namespace) -> Runtime:
-    path = Path(args.config) if args.config else DEFAULT_CONFIG_PATH
-    if not args.config and not path.is_file():
-        path = None
+    path, instance_root = _resolve_config_source(args)
     raw = protocol._read_json(path, "config") if path is not None else {}
-    config = protocol.validate_config(raw)
+    config = protocol.validate_config(raw, instance_root=instance_root)
     if os.environ.get("AUTOMATA_BYTED_MANIFEST"):
         config = replace(
             config,
@@ -357,10 +402,19 @@ def _load_runtime_config(args: argparse.Namespace) -> Runtime:
         getattr(args, "supervised_worker", None),
     )
     # Staging cannot become the source of truth through a config override.
-    ephemeral = (Path.home() / "automata" / "work").resolve()
-    for root in (runtime.config.repos_root, runtime.catalog.repos_root,
-                 runtime.config.runs_dir, runtime.config.oss_manifest):
-        if root and root.resolve().is_relative_to(ephemeral):
+    ephemeral_roots = [(Path.home() / "automata" / "work").resolve()]
+    if runtime.config.work_dir is not None:
+        ephemeral_roots.append(runtime.config.work_dir.resolve())
+    for root in (
+        runtime.config.repos_root,
+        runtime.catalog.repos_root,
+        runtime.config.runs_dir,
+        runtime.config.oss_manifest,
+        runtime.config.agents_dir,
+    ):
+        if root and any(
+            root.resolve().is_relative_to(ephemeral) for ephemeral in ephemeral_roots
+        ):
             raise protocol.ContainmentError("config", "ephemeral canonical path")
     if runtime.worker is not None:
         runtime.require_worker(runtime.worker)
@@ -368,12 +422,15 @@ def _load_runtime_config(args: argparse.Namespace) -> Runtime:
 
 
 def _jj_exe() -> str:
+    found = shutil.which("jj")
+    if found:
+        return found
+    home_jj = Path.home() / ".local" / "bin" / "jj"
+    if home_jj.is_file():
+        return str(home_jj)
     if DEFAULT_JJ_BIN.is_file():
         return str(DEFAULT_JJ_BIN)
-    found = shutil.which("jj")
-    if not found:
-        raise RuntimeError("jj binary not found")
-    return found
+    raise RuntimeError("jj binary not found")
 
 
 def _base_env() -> dict[str, str]:
@@ -626,9 +683,9 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
 
     if parent_id != _rev_id(repo_dir, default_bm):
         errors.append("canonical checkout differs from local bookmark")
-    staging = repos_root.parent / "work" / "integration" / name
-    if staging.resolve() == staging and (staging / ".jj").is_dir():
-        tip = _rev_id(staging, default_bm)
+    staging_base = repos_root.resolve().parent / "work" / "integration" / name
+    if staging_base.resolve() == staging_base and (staging_base / ".jj").is_dir():
+        tip = _rev_id(staging_base, default_bm)
         if not tip or not parent_id or not _is_ancestor(repo_dir, tip, parent_id):
             errors.append("unlanded integration bookmark")
 
@@ -990,46 +1047,24 @@ def _extract_final_output(stdout_text: str) -> str:
     return text
 
 
-def _build_worker_cmd(
-    worker: str, prompt: str, model: str | None = None
-) -> tuple[list[str] | None, str | None, str | None]:
+def _resolve_worker_executable(worker: str) -> tuple[list[str] | None, str | None]:
     if worker not in AUTHORIZED_WORKERS:
         return (
             None,
-            None,
             f"unauthorized worker '{worker}' (allowed: {', '.join(AUTHORIZED_WORKERS)})",
         )
-    if worker == "paimodex":
-        exe = shutil.which("paimodex")
-        if not exe:
-            return None, None, "paimodex not found on PATH"
-        try:
-            launcher = _worker_launcher(exe)
-        except UnsupportedWorkerLauncher as exc:
-            return None, None, str(exc)
-        cmd = [
-            *launcher,
-            "codex",
-            "exec",
-            "--sandbox",
-            "workspace-write",
-            "--ephemeral",
-            "--skip-git-repo-check",
-        ]
-        if model:
-            cmd.extend(["--model", model])
-        cmd.append(prompt)
-        return cmd, model or "default", None
-
-    # pdx-backed authorized workers: inkodex, dsrv, qwendo, mustang
-    pdx = shutil.which("pdx")
-    if not pdx:
-        return None, None, "pdx not found on PATH"
+    binary = "paimodex" if worker == "paimodex" else "pdx"
+    exe = shutil.which(binary)
+    if not exe:
+        return None, f"{binary} not found on PATH"
     try:
-        launcher = _worker_launcher(pdx)
+        return _worker_launcher(exe), None
     except UnsupportedWorkerLauncher as exc:
-        return None, None, str(exc)
-    resolved_model = next(
+        return None, str(exc)
+
+
+def _live_pdx_model(worker: str) -> str | None:
+    return next(
         (
             w["model"]
             for w in _discover_workers()
@@ -1037,20 +1072,50 @@ def _build_worker_cmd(
         ),
         None,
     )
-    if not resolved_model or (model and model != resolved_model):
-        return None, None, "requested worker and model are not live together"
-    cmd = [
-        *launcher,
-        "exec",
-        "-m",
-        resolved_model,
-        "--sandbox",
-        "workspace-write",
-        "--ephemeral",
-        "--skip-git-repo-check",
-        prompt,
-    ]
-    return cmd, resolved_model, None
+
+
+def _build_worker_cmd(
+    worker: str,
+    prompt: str,
+    model: str | None = None,
+    *,
+    launch: agents.ResolvedLaunch | None = None,
+    run_dir: Path | None = None,
+    estate_root: Path | None = None,
+    worker_env: dict[str, str] | None = None,
+) -> tuple[list[str] | None, str | None, str | None]:
+    launcher, err = _resolve_worker_executable(worker)
+    if err is not None or launcher is None:
+        return None, None, err
+
+    effective_launch = launch
+    if effective_launch is None:
+        live_model = None if worker == "paimodex" else _live_pdx_model(worker)
+        effective_launch, err = agents.resolve_launch(
+            agents.ExecutionRequest(
+                worker=worker,
+                scope="ad-hoc",
+                prompt=prompt,
+                model=model,
+            ),
+            profile=None,
+            live_model=live_model,
+            requested_boundaries=(),
+        )
+        if err is not None or effective_launch is None:
+            return None, None, err or "worker launch refused"
+
+    prefix = (
+        [*launcher, "codex", "exec"] if worker == "paimodex" else [*launcher, "exec"]
+    )
+    cmd = prefix + agents.build_codex_exec_args(
+        effective_launch,
+        prompt=prompt,
+        run_dir=run_dir,
+        estate_root=estate_root,
+        worker_env=worker_env,
+    )
+    return cmd, effective_launch.model, None
 
 
 def _write_receipt_artifacts(run_dir: Path, receipt: dict[str, Any]) -> None:
@@ -1093,7 +1158,9 @@ def _estate_intact(handles: dict[Path, int]) -> bool:
     return True
 
 
-def _worker_estate(run_dir: Path) -> tuple[Path, dict[str, str], dict[str, str]]:
+def _worker_estate(
+    run_dir: Path, *, env_grants: frozenset[str] = frozenset()
+) -> tuple[Path, dict[str, str], dict[str, str]]:
     root = run_dir / "estate"
     root.mkdir(mode=0o700)
     for name in _ESTATE_CHILDREN:
@@ -1117,8 +1184,14 @@ def _worker_estate(run_dir: Path) -> tuple[Path, dict[str, str], dict[str, str]]
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "NO_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "all_proxy",
     )
-    env = {k: os.environ[k] for k in keys if k in os.environ}
+    excluded = set(agents.excluded_env_keys(env_grants))
+    env = {k: os.environ[k] for k in keys if k in os.environ and k not in excluded}
     env.update(
         AUTOMATA_RUN_ID=run_dir.name,
         AUTOMATA_ESTATE_ROOT=str(root),
@@ -1128,6 +1201,9 @@ def _worker_estate(run_dir: Path) -> tuple[Path, dict[str, str], dict[str, str]]
         TMP=str(root / "tmp"),
         XDG_CACHE_HOME=str(root / "cache"),
         XDG_STATE_HOME=str(root / "state"),
+        TZ=env.get("TZ", "UTC"),
+        LC_ALL=env.get("LC_ALL", "C.UTF-8"),
+        NO_COLOR="1",
         GIT_TERMINAL_PROMPT="0",
     )
     trace = {"estate": "estate"}
@@ -1153,6 +1229,12 @@ def _run_supervised_delegation(
     accept_result: Callable[[Path, dict[str, Any]], None] | None = None,
     task: tasks.Attempt | None = None,
     grants: set[str] | None = None,
+    effort: str | None = None,
+    sandbox: str | None = None,
+    workdir: Path | None = None,
+    add_dirs: tuple[Path, ...] = (),
+    output_schema: Path | None = None,
+    env_grants: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     scope, scope_flags = _sanitize_text(scope)
 
@@ -1170,16 +1252,62 @@ def _run_supervised_delegation(
         cfg.require_worker(worker, grants=grants)
     except protocol.BoundaryDenied as exc:
         return refusal(exc.message)
+
+    try:
+        profile = agents.load_profile(cfg.config.agents_dir, worker)
+    except protocol.ProtocolError as exc:
+        return refusal(exc.message)
+
+    launcher, err = _resolve_worker_executable(worker)
+    if err is not None or launcher is None:
+        return refusal(err or "worker command unavailable")
+
+    live_model = None if worker == "paimodex" else _live_pdx_model(worker)
+    request = agents.ExecutionRequest(
+        worker=worker,
+        scope=scope,
+        prompt=prompt,
+        model=model,
+        effort=effort,
+        sandbox=sandbox,
+        workdir=workdir,
+        add_dirs=add_dirs,
+        output_schema=output_schema,
+        grants=env_grants,
+        timeout=timeout,
+        verify_cmd=verify_cmd,
+    )
+    launch, err = agents.resolve_launch(
+        request,
+        profile=profile,
+        live_model=live_model,
+        requested_boundaries=grants if grants is not None else cfg.allowed,
+        repos_root=cfg.config.repos_root,
+    )
+    if err is not None or launch is None:
+        return refusal(err or "worker launch refused")
+
     runs_dir = cfg.config.runs_dir
     run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{worker}-{uuid.uuid4().hex[:6]}"
     run_dir = _checked_child(runs_dir, run_id, "run_id")
     effective_prompt = prompt_builder(run_dir) if prompt_builder is not None else prompt
-    cmd, resolved_model, err = _build_worker_cmd(worker, effective_prompt, model=model)
-    if err is not None or cmd is None:
-        return refusal(err or "worker command unavailable")
+    if launch.prompt_text:
+        effective_prompt = f"{launch.prompt_text}\n\n{effective_prompt}"
+
     run_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
     run_identity = run_dir.lstat()
-    root, worker_env, trace = _worker_estate(run_dir)
+    root, worker_env, trace = _worker_estate(run_dir, env_grants=launch.grants)
+    cmd, resolved_model, err = _build_worker_cmd(
+        worker,
+        effective_prompt,
+        model=launch.model,
+        launch=launch,
+        run_dir=run_dir,
+        estate_root=root,
+        worker_env=worker_env,
+    )
+    if err is not None or cmd is None:
+        return refusal(err or "worker command unavailable")
     if cmd[0] == sys.executable:
         trace["launcher_mode"] = "managed_python"
         trace["launcher_python_version"] = ".".join(map(str, sys.version_info[:3]))
@@ -1187,12 +1315,14 @@ def _run_supervised_delegation(
         trace["launcher_mode"] = "executable"
     resolved_model, model_flags = _sanitize_text(resolved_model or "default")
 
-    # Worker wrappers may reset XDG paths before starting their tool shells.
-    for key in ("XDG_CACHE_HOME", "XDG_STATE_HOME"):
-        cmd[-1:-1] = [
-            "-c",
-            f"shell_environment_policy.set.{key}={json.dumps(worker_env[key], ensure_ascii=False)}",
-        ]
+    policy_meta: dict[str, Any] = {
+        "sandbox": launch.sandbox,
+        "effort": launch.effort,
+        "grants": sorted(launch.grants),
+        "hermetic": launch.hermetic.as_dict(),
+    }
+    if launch.profile_sha256 is not None:
+        policy_meta["profile_sha256"] = launch.profile_sha256
 
     started_at = _utc_now()
     prompt_sanitized, prompt_flags = _sanitize_text(effective_prompt)
@@ -1202,6 +1332,7 @@ def _run_supervised_delegation(
         **trace,
         "worker": worker,
         "model": resolved_model,
+        **policy_meta,
         "scope": scope,
         "status": "running",
         "started_at": started_at,
@@ -1272,7 +1403,12 @@ def _run_supervised_delegation(
         _atomic_write(run_dir / "raw.err", raw_err, mode=0o600)
 
         sanitized, leak_flags = _sanitize_text(raw_out)
-        sanitized_summary = _extract_final_output(sanitized)
+        last_message = agents.read_last_message(run_dir)
+        if last_message is not None:
+            sanitized_summary, msg_flags = _sanitize_text(last_message)
+            leak_flags.extend(msg_flags)
+        else:
+            sanitized_summary = _extract_final_output(sanitized)
         leak_flags.extend(scope_flags + model_flags)
         verify_exit: int | None = None
         verify_output = ""
@@ -1318,6 +1454,7 @@ def _run_supervised_delegation(
         **trace,
         "worker": worker,
         "model": resolved_model,
+        **policy_meta,
         "scope": scope,
         "started_at": started_at,
         "finished_at": finished_at,
@@ -2073,8 +2210,29 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except Exception as exc:
         add("jj_binary", False, str(exc))
 
-    if HOST_JJ_CONFIG.is_file():
-        parsed = _parse_simple_toml_values(HOST_JJ_CONFIG)
+    if cfg.config.instance_root is not None:
+        add(
+            "instance_root",
+            True,
+            f"root={cfg.config.instance_root} config={cfg.config_path or 'defaults'}",
+        )
+
+    if cfg.config.agents_dir is not None and cfg.config.agents_dir.exists():
+        try:
+            loaded_profiles = agents.load_profiles(cfg.config.agents_dir)
+            add(
+                "agent_profiles",
+                True,
+                f"{len(loaded_profiles)} valid ({', '.join(sorted(loaded_profiles)) or 'none'})",
+            )
+        except protocol.ProtocolError as exc:
+            add("agent_profiles", False, f"{exc.field}: {exc.message}")
+
+    host_jj_config = Path.home() / ".config" / "jj" / "config.toml"
+    if not host_jj_config.is_file() and HOST_JJ_CONFIG.is_file():
+        host_jj_config = HOST_JJ_CONFIG
+    if host_jj_config.is_file():
+        parsed = _parse_simple_toml_values(host_jj_config)
         user = parsed.get("user", {})
         git_cfg = parsed.get("git", {})
         cfg_ok = (
@@ -2088,17 +2246,31 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             f"user={user.get('name')} email={user.get('email')} colocate={git_cfg.get('colocate')}",
         )
     else:
-        add("jj_host_config", False, f"missing {HOST_JJ_CONFIG}")
+        add("jj_host_config", False, f"missing {host_jj_config}")
 
-    if PAIMODEX_JJ_CONFIG.exists():
+    paimodex_jj_config = (
+        Path.home()
+        / ".local"
+        / "share"
+        / "paimon-isolated"
+        / "home"
+        / ".config"
+        / "jj"
+        / "config.toml"
+    )
+    if not paimodex_jj_config.exists() and PAIMODEX_JJ_CONFIG.exists():
+        paimodex_jj_config = PAIMODEX_JJ_CONFIG
+    if paimodex_jj_config.exists():
         target = (
-            os.readlink(PAIMODEX_JJ_CONFIG)
-            if PAIMODEX_JJ_CONFIG.is_symlink()
-            else str(PAIMODEX_JJ_CONFIG)
+            os.readlink(paimodex_jj_config)
+            if paimodex_jj_config.is_symlink()
+            else str(paimodex_jj_config)
         )
         add("paimodex_jj_config", True, f"present -> {target}")
+    elif "paimon-isolated" in str(Path.home()):
+        add("paimodex_jj_config", True, "running inside paimon-isolated HOME")
     else:
-        add("paimodex_jj_config", False, f"missing {PAIMODEX_JJ_CONFIG}")
+        add("paimodex_jj_config", False, f"missing {paimodex_jj_config}")
 
     gh = shutil.which("gh")
     if gh:
@@ -2700,15 +2872,15 @@ def cmd_land(args: argparse.Namespace) -> int:
     """Only a clean canonical checkout at the requested revision counts."""
     cfg = _load_runtime_config(args)
     root, (entry,) = _select_repos(cfg, args.boundary, names=[args.repo])
-    dest = root / entry["name"]
-    source = root.parent / "work" / "integration" / entry["name"]
+    canonical_root = root.resolve()
+    dest = canonical_root / entry["name"]
+    source = canonical_root.parent / "work" / "integration" / entry["name"]
     branch = entry.get("default_bookmark", "main")
     if not re.fullmatch(r"[0-9a-f]{12,40}", args.revision):
         raise ValueError("expected commit id")
     if dest.resolve() != dest or source.resolve() != source:
         raise ValueError("redirected path")
 
-    import fcntl
     with (dest / ".jj" / "automata-land.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return _land_locked(args, dest, source, branch)
@@ -2722,8 +2894,15 @@ def _land_locked(args, dest, source, branch):
 
     def clean() -> str:
         old = _rev_id(dest, branch)
-        if not old or len(old) != 40 or old != _rev_id(dest, "@-") or not _is_empty_commit(dest, "@"):
-            raise RuntimeError("canonical checkout must be clean and match its bookmark")
+        if (
+            not old
+            or len(old) != 40
+            or old != _rev_id(dest, "@-")
+            or not _is_empty_commit(dest, "@")
+        ):
+            raise RuntimeError(
+                "canonical checkout must be clean and match its bookmark"
+            )
         return old
 
     old = clean()
@@ -2747,11 +2926,22 @@ def _land_locked(args, dest, source, branch):
             finally:
                 checked("git", "remote", "remove", remote)
         conflicts = _run_jj(
-            ["log", "--no-graph", "-r", f"({old}..{target}) & conflicts()", "-T", "commit_id"],
+            [
+                "log",
+                "--no-graph",
+                "-r",
+                f"({old}..{target}) & conflicts()",
+                "-T",
+                "commit_id",
+            ],
             repo=dest,
         )
-        if (clean() != old or not _is_ancestor(dest, old, target)
-                or conflicts.returncode or conflicts.stdout.strip()):
+        if (
+            clean() != old
+            or not _is_ancestor(dest, old, target)
+            or conflicts.returncode
+            or conflicts.stdout.strip()
+        ):
             print("refusing divergent or conflicted landing", file=sys.stderr)
             return 1
         checked("bookmark", "set", branch, "-r", target)
@@ -2759,7 +2949,11 @@ def _land_locked(args, dest, source, branch):
         if staged:
             checked("bookmark", "delete", "candidate/" + remote)
     landed = clean() == target
-    print(json.dumps(dict(repo=args.repo, revision=target, canonical=str(dest), landed=landed)))
+    print(
+        json.dumps(
+            dict(repo=args.repo, revision=target, canonical=str(dest), landed=landed)
+        )
+    )
     return 0 if landed else 1
 
 
@@ -2849,6 +3043,12 @@ def cmd_delegate(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         model=args.model,
         verify_cmd=args.verify_cmd,
+        effort=args.effort,
+        sandbox=args.sandbox,
+        workdir=Path(args.workdir) if args.workdir else None,
+        add_dirs=tuple(Path(p) for p in (args.add_dir or ())),
+        output_schema=Path(args.output_schema) if args.output_schema else None,
+        env_grants=frozenset(args.grant or ()),
     )
     if args.json:
         print(json.dumps(receipt, indent=2))
@@ -2903,12 +3103,18 @@ def cmd_task(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
 
     def launch(attempt: tasks.Attempt) -> dict:
+        task_def = attempt.task
         return _run_supervised_delegation(
             cfg,
-            attempt.task["worker"],
+            task_def["worker"],
             "",
             attempt.current()["scope"],
             timeout=args.timeout,
+            model=task_def.get("model"),
+            effort=task_def.get("effort"),
+            sandbox=task_def.get("sandbox"),
+            workdir=Path(task_def["workdir"]) if task_def.get("workdir") else None,
+            env_grants=frozenset(task_def.get("grants") or ()),
             prompt_builder=attempt.start,
             task=attempt,
         )
@@ -3309,7 +3515,9 @@ def main() -> int:
         p_ml_cmd.add_argument("--json", action="store_true")
         p_ml_cmd.set_defaults(func=cmd_mainline)
 
-    land = sub.add_parser("land", help="Verify canonical revision or fast-forward with --apply")
+    land = sub.add_parser(
+        "land", help="Verify canonical revision or fast-forward with --apply"
+    )
     land.add_argument("repo")
     land.add_argument("revision")
     land.add_argument("--boundary", default="oss")
@@ -3342,6 +3550,37 @@ def main() -> int:
     _add_access(p_del)
     p_del.add_argument("--worker", required=True, help="Authorized worker name")
     p_del.add_argument("--model", help="Optional model override")
+    p_del.add_argument(
+        "--effort",
+        choices=sorted(agents.VALID_EFFORTS),
+        help="Optional reasoning effort override",
+    )
+    p_del.add_argument(
+        "--sandbox",
+        choices=sorted(agents.VALID_SANDBOXES),
+        help="Sandbox policy (default from agent profile or workspace-write)",
+    )
+    p_del.add_argument(
+        "--workdir",
+        help="Optional absolute working root passed to codex exec -C",
+    )
+    p_del.add_argument(
+        "--add-dir",
+        action="append",
+        default=[],
+        help="Additional writable directory passed to codex exec --add-dir",
+    )
+    p_del.add_argument(
+        "--output-schema",
+        help="Optional JSON Schema file path for final response",
+    )
+    p_del.add_argument(
+        "--grant",
+        action="append",
+        choices=sorted(agents.VALID_GRANTS),
+        default=[],
+        help="Explicitly grant env access (ssh, kerberos, proxy) if permitted by profile",
+    )
     p_del.add_argument("--scope", default="ad-hoc", help="Short task scope label")
     p_del.add_argument("--timeout", type=int, default=300, help="Timeout in seconds")
     p_del.add_argument(
