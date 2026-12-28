@@ -6,11 +6,21 @@
    execution on supported hosts. Explicit worker/model, reasoning effort,
    sandbox, working directory, timeout, output schema and session retention
    are resolved from one instance/worker configuration and the task request.
+   Every controllable launch parameter is explicitly resolved from the command
+   line and managed configuration, independent of ambient system defaults.
    Existing authorization and isolation remain intact, with no silent fallback.
 
    Acceptance:
-   - Both delegate and task use the same validated execution request; no
-     hard-coded host, model or reasoning effort. Unsupported options fail closed.
+   - Both delegate and task use the same validated execution request. Resolve
+     every supported option explicitly from command-line input or managed config:
+     tool and provider identity, model/effort, sandbox/approval policy, cwd,
+     environment, enabled tools/features, timeouts, output and session policy.
+     Missing, unsupported or forbidden options fail closed; no ambient defaults,
+     arbitrary overrides, or weakening of existing permissions.
+   - Launches from two different HOME/PATH/user-config environments with the same
+     approved configuration produce equivalent effective settings and behavior.
+     Verify transport-specific configuration, record sanitized resolved settings
+     and tool identities, and prove unrelated ambient config cannot affect them.
    - Inkodex and Mustang each complete a real source-review task with explicitly
      requested and independently verified effective options, including xhigh
      where the provider supports it. An unsupported xhigh setting is refused
