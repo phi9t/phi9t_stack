@@ -185,6 +185,7 @@ this is not a guarantee against power loss or hostile concurrent filesystem edit
 
 [Verification](docs/verification.md) maps the supported journeys and their proof.
 [Landing lane](docs/design/2026-10-29-landing-lane.md) records the local landing design.
+[RFC 001](docs/rfc/0001-evidence-driven-agent-engineering.md) proposes the evidence-driven Automata engineering workflow.
 [Provenance](docs/provenance.md) distinguishes adapted methods and retained tools.
 [Release procedure](docs/releases.md) covers versioning, artifacts, promotion and rollback.
 
