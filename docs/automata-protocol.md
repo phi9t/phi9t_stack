@@ -453,3 +453,16 @@ destination and leaves an existing generation intact.
 | `vignette/models/automata/delegation.py` | Authorized dispatch, bounded file handoff, reconciled exits, and redacted receipts |
 | `vignette/models/automata/transfer.py` | Immutable byte identities, fresh staging, and complete generation publication |
 | `vignette/models/automata/assembly.py` | Pinned checkouts, exclusive publication, and preservation of existing output |
+
+## Local landing
+
+The configured repository is authoritative. Workspaces are temporary.
+After verifying a candidate, run `automata land REPO COMMIT --apply` with
+12 to 40 hexadecimal digits from the tested commit. With a staging clone
+in `work/integration/REPO`, the selected revision must match its default
+bookmark. Otherwise import the candidate into the canonical repository
+first. The operation requires a clean canonical checkout and fast-forward
+ancestry. It does not push. Run the same command without `--apply` to
+verify the resulting checkout. A pending staging bookmark fails audit.
+Retire task copies only after checking other heads, untracked evidence
+and active users. The command does not delete workspaces.

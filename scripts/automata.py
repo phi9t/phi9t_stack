@@ -356,6 +356,12 @@ def _load_runtime_config(args: argparse.Namespace) -> Runtime:
         args.manifest,
         getattr(args, "supervised_worker", None),
     )
+    # Staging cannot become the source of truth through a config override.
+    ephemeral = (Path.home() / "automata" / "work").resolve()
+    for root in (runtime.config.repos_root, runtime.catalog.repos_root,
+                 runtime.config.runs_dir, runtime.config.oss_manifest):
+        if root and root.resolve().is_relative_to(ephemeral):
+            raise protocol.ContainmentError("config", "ephemeral canonical path")
     if runtime.worker is not None:
         runtime.require_worker(runtime.worker)
     return runtime
@@ -617,6 +623,14 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
     parent_id = _rev_id(repo_dir, "@-")
     if parent_id:
         checks["head"] = parent_id[:12]
+
+    if parent_id != _rev_id(repo_dir, default_bm):
+        errors.append("canonical checkout differs from local bookmark")
+    staging = repos_root.parent / "work" / "integration" / name
+    if staging.is_dir() and staging.resolve() == staging:
+        tip = _rev_id(staging, default_bm)
+        if not tip or not parent_id or not _is_ancestor(repo_dir, tip, parent_id):
+            errors.append("unlanded integration bookmark")
 
     bm_t = _run_jj(
         [
@@ -2682,6 +2696,72 @@ def cmd_mainline(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def cmd_land(args: argparse.Namespace) -> int:
+    """Only a clean canonical checkout at the requested revision counts."""
+    cfg = _load_runtime_config(args)
+    root, (entry,) = _select_repos(cfg, args.boundary, names=[args.repo])
+    dest = root / entry["name"]
+    source = root.parent / "work" / "integration" / entry["name"]
+    branch = entry.get("default_bookmark", "main")
+    if not re.fullmatch(r"[0-9a-f]{12,40}", args.revision):
+        raise ValueError("expected commit id")
+    if dest.resolve() != dest or source.resolve() != source:
+        raise ValueError("redirected path")
+
+    import fcntl
+    with (dest / ".jj" / "automata-land.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return _land_locked(args, dest, source, branch)
+
+
+def _land_locked(args, dest, source, branch):
+    def checked(*cmd: str) -> None:
+        result = _run_jj(list(cmd), repo=dest, timeout=90)
+        if result.returncode:
+            raise RuntimeError("jj operation failed")
+
+    def clean() -> str:
+        old = _rev_id(dest, branch)
+        if not old or len(old) != 40 or old != _rev_id(dest, "@-") or not _is_empty_commit(dest, "@"):
+            raise RuntimeError("canonical checkout must be clean and match its bookmark")
+        return old
+
+    old = clean()
+    if source.is_dir():
+        target = _rev_id(source, branch)
+    else:
+        target = _rev_id(dest, args.revision)
+    if not target or len(target) != 40 or not target.startswith(args.revision):
+        print("revision does not match the selected landing", file=sys.stderr)
+        return 1
+    if args.apply and target != old:
+        if source.is_dir():
+            remote = "staging-" + uuid.uuid4().hex
+            checked("git", "remote", "add", remote, str(source))
+            try:
+                checked("git", "fetch", "--remote", remote, "-b", branch)
+                if _rev_id(dest, f"{branch}@{remote}") != target:
+                    raise RuntimeError("staging moved")
+                checked("bookmark", "create", "candidate/" + remote, "-r", target)
+            finally:
+                checked("git", "remote", "remove", remote)
+        conflicts = _run_jj(
+            ["log", "--no-graph", "-r", f"({old}..{target}) & conflicts()", "-T", "commit_id"],
+            repo=dest,
+        )
+        if (clean() != old or not _is_ancestor(dest, old, target)
+                or conflicts.returncode or conflicts.stdout.strip()):
+            print("refusing divergent or conflicted landing", file=sys.stderr)
+            return 1
+        checked("bookmark", "set", branch, "-r", target)
+        checked("new", target)
+        if source.is_dir():
+            checked("bookmark", "delete", "candidate/" + remote)
+    landed = clean() == target
+    print(json.dumps(dict(repo=args.repo, revision=target, canonical=str(dest), landed=landed)))
+    return 0 if landed else 1
+
+
 def cmd_path(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
     _require_known(cfg, [args.repo])
@@ -3227,6 +3307,14 @@ def main() -> int:
         p_ml_cmd.add_argument("--rev", default=None)
         p_ml_cmd.add_argument("--json", action="store_true")
         p_ml_cmd.set_defaults(func=cmd_mainline)
+
+    land = sub.add_parser("land", help="Verify canonical revision or fast-forward with --apply")
+    land.add_argument("repo")
+    land.add_argument("revision")
+    land.add_argument("--boundary", default="oss")
+    land.add_argument("--apply", action="store_true")
+    _add_access(land)
+    land.set_defaults(func=cmd_land)
 
     p_path = sub.add_parser("path", help="Print absolute path to a repo checkout")
     p_path.add_argument("repo")

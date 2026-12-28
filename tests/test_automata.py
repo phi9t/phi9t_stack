@@ -473,6 +473,35 @@ with ExitStack() as stack:
         self.assertFalse(data["ok"])
         self.assertIn("must use ssh", data["results"][0]["error"])
 
+    def test_canonical_landing(self):
+        self.assertEqual(self._cli("sync").returncode, 0)
+        dest = self.repos_root / "demo_oss"
+        stage = self.tmp / "work" / "integration" / "demo_oss"
+        stage.parent.mkdir(parents=True)
+
+        def jj(cwd, *args):
+            r = _run([str(JJ), *args], cwd=cwd, env=self.env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout.strip()
+
+        jj(self.tmp, "git", "clone", "--colocate", str(dest), str(stage))
+        (stage / "change").write_text("verified")
+        jj(stage, "commit", "-m", "candidate")
+        jj(stage, "bookmark", "set", "main", "-r", "@-")
+        tip = jj(stage, "log", "--no-graph", "-r", "main", "-T", "commit_id")
+        args = ("land", "demo_oss", tip)
+        self.assertNotEqual(self._cli(*args).returncode, 0)
+        self.assertIn("unlanded integration", self._cli("audit", "--json").stdout)
+        (dest / "local").write_text("pending")
+        self.assertNotEqual(self._cli(*args, "--apply").returncode, 0)
+        (dest / "local").unlink()
+        self.assertFalse((dest / "change").exists())
+        for flags in [("--apply",), (), ("--apply",)]:
+            result = self._cli(*args, *flags)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["landed"])
+        self.assertEqual((dest / "change").read_text(), "verified")
+
     def test_sync_audit_status_update_exec_and_dirty_skip(self) -> None:
         s = self._cli("sync", "--boundary", "oss", "--json")
         self.assertEqual(s.returncode, 0, s.stdout + s.stderr)
