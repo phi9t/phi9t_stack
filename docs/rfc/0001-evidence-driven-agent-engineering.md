@@ -2,56 +2,80 @@
 
 **Status:** Proposed · **Date:** 2026-12-28
 
-Use Automata as it exists today. Ship real features, hold them to a high
-standard, and improve the engineering tools only when actual work exposes
-a bottleneck.
+**Decision:** Use the Automata machinery we have to ship real features. Keep three distinct records: repository feature roadmaps and RFCs, engineering tasks, and free-form discussions. Improve tools only when real work exposes friction.
 
-## Track features, not agent steps
+**One task ledger.** Use direct work or `automata delegate` for small assignments and `automata task` for coordinated work. Retire legacy Joint Dispatch only after reconciling existing consumers.
 
-Keep `TASK.org` in each owning repository focused on a small list of
-substantial features. For each feature, record why it matters, what users
-should be able to do, and measurable criteria for calling it done. Scouts,
-design decisions, fixes, reviews, and deployments are small units of work
-that advance those features, not separate roadmap entries. Keep work
-tracking separate from run logs: `TASK.org` tracks what is being built,
-while `~/automata/runs/` holds automatic execution receipts. Do not create
-per-feature `.scratch/<feature>/plan.org` files.
+## 1. Repository: TASK.org and RFCs
 
-## Choose the lightest tool
+| Record | Purpose |
+| --- | --- |
+| Feature | User-facing capability and measurable done criteria in `TASK.org`. |
+| Specification | Design, assumptions, observable behavior and acceptance gates in an owning repo RFC; Vignette where useful. |
+| Task | Bounded engineering action tracked by Automata when coordination is needed. |
 
-Pick the smallest next unit that advances the feature.
+Use the same high-level Org structure across repositories. Keep only feature outcomes, states, acceptance, design links, blockers and qualifying evidence. Do not create per-feature `.scratch/<feature>/plan.org` files; no attempt history, worker claims or transient logs in `TASK.org`.
 
-- **Direct work:** Default for routine investigations, small edits, and
-  reviews when you have the required access. Use the repository's tests.
-- **`automata delegate`:** Assign bounded work to an authorized worker
-  when expertise, access, or parallelism warrants it. The caller sets the
-  objective and checks the result; `automata` (`scripts/automata.py`) is
-  the supervisor that enforces worker/model policy before launch and
-  records receipts.
-- **`automata task`:** Use for consequential or multi-step work that
-  benefits from durable dependency tracking and hard acceptance checks.
-  Follow the existing [task contract](../automata-tasks.md); do not impose
-  its plan, artifact, and checker machinery on routine work.
+```text
+#+TITLE: <repo> feature roadmap
+#+TODO: TODO ACTIVE BLOCKED | DONE CANCELED
 
-Use Pelagos for durable execution when needed and qualified, Ciel for
-compute, and Vignette for contracts that benefit from formal verification.
-None is a mandatory layer of everyday engineering.
+* Purpose and boundaries
+<What this repo owns; link to design.>
 
-## Verify and land
+* Features
+** TODO INS-001 First-class gVisor backend
+- Outcome: Run supported Insula workloads via gVisor.
+- Acceptance: Isolation, runtime parity, latency/throughput gates.
+- RFC/design: <link>
+- Dependencies/blockers: <if any>
+- Evidence: <accepted revision and qualification>
+```
 
-Verify the actual behavior independently before calling it done. Match
-the depth of verification to the risk; a passing build or worker assertion
-alone does not establish a feature. Reconcile uncertain attempts before
-retrying.
+The stable feature ID links the roadmap to Automata tasks and discussion topics. `DONE` means the feature's actual acceptance criteria passed, not merely a worker finished.
 
-Land verified changes in canonical `repos/`. Before retiring anything
-in `work/`, check for unique evidence, unlanded changes, and active
-consumers. Follow the workspace's `AGENTS.md` and
-[repository instructions](../../AGENTS.md) for existing policy.
+## 2. Agent execution tasks
 
-## Improve through real work
+Choose the smallest next work unit: scout, design, verifier, implementation, review, integration, deployment or cleanup. These are examples, not stages. The caller chooses an objective and checks the result; Automata enforces worker/model policy before launch and records receipts in `~/automata/runs/`.
 
-Ship the next two or three real features cleanly through this workflow.
-When a concrete bottleneck repeats, fix it in the owning tool and verify
-that the next feature benefits. No new scheduler, state model, or workflow
-qualification programme is a prerequisite.
+```text
+Feature:    repo / feature ID
+Objective:  observable deliverable
+Inputs:     exact source and relevant evidence
+Scope:      allowed paths and effects
+Acceptance: checks appropriate to risk
+Depends:    accepted prerequisites, if any
+Worker:     authorized agent
+```
+
+Use the existing [`automata.tasks/v1` contract](../automata-tasks.md) for coordinated work. Independent verification establishes acceptance; a worker's summary or successful exit alone is insufficient. Reconcile uncertain attempts before retrying. Keep task/attempt records and receipts in Automata, not the repository roadmap.
+
+## 3. Automata verbs
+
+| Intent | Existing command |
+| --- | --- |
+| Discover and inspect repos | `list`, `path`, `status`, `audit`, `doctor` |
+| Prepare or update sources/workspaces | `sync`, `update`, `hydrate-profile`, `assemble`, `hydrate`, `estate` |
+| Run repository commands | `exec` |
+| Delegate and inspect workers | `workers`, `delegate`, `runs`, `inspect` |
+| Coordinate tasks | `task init`, `board`, `run`, `show`, `resume`, `retry`, `retire` |
+| Integrate verified work | `land`, `mainline` |
+| Discover providers | `providers` |
+
+**phi9t_stack** supplies the methods and CLI implementation; use a relevant skill, not a mandatory sequence.
+
+**Automata** owns the execution-facing workspace and task records. `task run` claims a ready task in the existing per-mission ledger; `resume` reconciles without relaunching. Use task machinery only where its cost is justified.
+
+**Pelagos** provides native Insula lifecycle and optional embedded durable execution; Ciel supplies compute, and Vignette supports formal specification. None is a mandatory engineering layer.
+
+## 4. Discussions
+
+Use a proposed top-level `~/automata/discussions/` for free-form human/agent collaboration, technical questions, research notes and draft RFCs. Group by repo and topic/feature/RFC ID; retain author, time, reply-to and optional task/run references. Do not force prose, code, equations, diagrams or attachments into a rigid schema.
+
+Workers contribute scoped findings, reviews and draft changes independently. One RFC owner gathers contributions, updates the draft and records decisions. Promote actionable assignments into Automata and accepted RFCs into the owning repo. Discussions are durable, not disposable scratch.
+
+## 5. Verify and land
+
+`repos/` is canonical; `work/` is ephemeral; `state/` holds durable operational records. Follow the workspace's `AGENTS.md` and [repository instructions](../../AGENTS.md). Land verified changes into canonical repositories; check for unique evidence, unlanded changes and active consumers before retiring workspaces. Local landing, upstream publication and deployment remain distinct.
+
+**Dogfood:** Ship two or three real features cleanly using these practices. Fix only concrete bottlenecks. No new scheduler, state machine or platform rebuild is a prerequisite.
