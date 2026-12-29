@@ -236,6 +236,34 @@ sys.exit(1 if action == 'failed' else 0)
             )
         self.ledger.write_bytes(complete)
 
+    def test_worker_filter_projects_completion_order(self):
+        history = [event(ThreadView.bind, shared=True)]
+        records = []
+        for action, run in (("start", "a"), ("start", "b"), ("finish", "a")):
+            history.append(f"{action}_{run}")
+            records.append(
+                dict(
+                    run_id=run,
+                    worker="historical" if run == "b" else "fixture-worker",
+                    event=action + "ed",
+                    verdict="ok" if action == "finish" else None,
+                    thread_sha256=hashlib.sha256(b"one").hexdigest(),
+                )
+            )
+        records.append(dict(records[-1], run_id="other", thread_sha256="other"))
+        self.ledger.write_text("".join(json.dumps(r) + "\n" for r in records))
+        expected = walk(compile_entity(ThreadView), history)["states"][-1]
+        args = ["runs", "--current-thread", "--include-incomplete", "--json"]
+        rows = self.cli(*args, "--worker", "historical", "--worker", "fixture-worker")[
+            "runs"
+        ]
+        self.assertEqual([r["run_id"] for r in rows], ["b", expected["latest"]])
+        self.assertEqual(
+            sum(r["verdict"] == "unknown" for r in rows), expected["outstanding"]
+        )
+        subset = self.cli(*args, "--worker", "historical", "--last", "1")["runs"]
+        self.assertEqual(subset, rows[:1])
+
     def test_all_interleavings(self):
         ir = compile_entity(ThreadView)
         verify(ir, termination=True)

@@ -3718,6 +3718,9 @@ def cmd_runs(args: argparse.Namespace) -> int:
             print("no supervised runs recorded yet")
         return 0
     items, diagnostic = _read_runs(ledger, thread, args.include_incomplete)
+    if args.worker:
+        # Match final ledger labels, including workers no longer configured.
+        items = [row for row in items if row.get("worker") in args.worker]
     if args.last > 0:
         items = items[-args.last :]
     if args.json:
@@ -4189,6 +4192,12 @@ def main() -> int:
         "--include-incomplete",
         action="store_true",
         help="Show starts without a matching finish as unknown",
+    )
+    p_runs.add_argument(
+        "--worker",
+        action="append",
+        metavar="NAME",
+        help="Match a recorded worker name before --last (repeat for any of several)",
     )
     p_runs.add_argument("--last", type=int, default=20, help="Max recent runs to show")
     p_runs.add_argument("--json", action="store_true")

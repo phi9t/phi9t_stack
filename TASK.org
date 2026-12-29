@@ -41,3 +41,32 @@
    - Verify canonical jj mainline landing; existing worker and task tests pass.
 
    Design: [[file:docs/rfc/0001-evidence-driven-agent-engineering.md][RFC 001]].
+
+** TODO STACK-002 Exercise multiple supervised workers on real repository tasks
+*** Outcome
+    Paimodex, Inkodex, Qwendo and DSrv each contribute an independently
+    verified change, test or review to a named repository outcome. A live
+    launcher or a successful process exit alone cannot satisfy this goal.
+*** Decisions
+    Keep scope, dependencies and acceptance in the owning TASK.org. Put
+    dispatch IDs, inputs, receipts and verifier output in the task ledger.
+    Choose a different reviewer from the author. Keep existing admission
+    rules and use other available workers for disjoint work.
+*** Tasks
+**** TODO Measure coverage by worker and role
+     Reconcile each worker's history before limiting the rows. Compare the
+     recorded names and attempt IDs against the task ledger. Distinguish
+     refusal before launch, uncertain execution, failed checks and acceptance.
+**** TODO Verify independent contributions on a real change
+     Assign implementation, counterexample design and review separately.
+     Reproduce an incorrect behavior, run the regression on the proposed
+     fix and read back the accepted revision from local main.
+**** BLOCKED Exercise the DSrv route
+     Blocked by the DSrv serving milestone in the DSrv repository's TASK.org.
+     Verify the configured worker and model are live together. Require one
+     real supervised tool call, a checked result and a matching receipt. A
+     different provider's success cannot satisfy this requirement.
+*** Resume
+    Check actual worker availability and the last unresolved attempts.
+    Select the least-used available worker suited to the next task. Record
+    each task's owner when claimed and the evidence for each completed role.

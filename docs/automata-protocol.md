@@ -124,6 +124,15 @@ newline to join them. Missing fields mean unknown ancestry. The thread
 filter selects completed runs before applying the limit and refuses
 without a thread ID. Keep raw streams and artifacts private.
 
+Use `automata runs --worker NAME --include-incomplete --json` to inspect a
+worker even when other workers fill the default 20 rows. Repeat `--worker`
+to select any of several exact recorded names, including retired names.
+The CLI reconciles starts and finishes first, applies the worker selection
+within the requested thread view, then limits the combined result. Use
+`--last 0` for every matching row. An empty history says nothing about
+current worker availability. Check the supervisor decision and independently
+verify the output before counting the work as accepted.
+
 ### Recover an incomplete observation
 
 By default `runs` shows finished entries. Add `--include-incomplete` to

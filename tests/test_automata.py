@@ -795,6 +795,47 @@ with ExitStack() as stack:
             "estate_invalid",
         )
 
+    def test_worker_history_filters_reconciled_runs_before_last(self):
+        self.runs_dir.mkdir(exist_ok=True)
+        ledger = self.runs_dir / "ledger.jsonl"
+
+        def event(run_id, worker, kind="finished"):
+            return dict(run_id=run_id, worker=worker, event=kind, verdict="ok")
+
+        events = [
+            event("one", "former", "started"),
+            event("two", self.WORKER, "started"),
+            event("one", "former"),
+            event("three", "former", "started"),
+            event("two", self.WORKER),
+            # A changed label in the final record must not leave a phantom start.
+            event("four", "former", "started"),
+            event("four", "renamed"),
+            *(event(f"more-{i}", "former-extra") for i in range(21)),
+        ]
+        ledger.write_text("".join(json.dumps(e) + "\n" for e in events) + '{"event":')
+
+        def ids(*args):
+            reply = self._cli("runs", "--worker", "former", *args, "--json")
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+            data = json.loads(reply.stdout)
+            self.assertEqual(data["diagnostic"], "incomplete_tail")
+            return [r["run_id"] for r in data["runs"]]
+
+        self.assertEqual(ids(), ["one"])
+        self.assertEqual(ids("--include-incomplete", "--last", "2"), ["one", "three"])
+        self.assertEqual(ids("--worker", self.WORKER, "--last", "1"), ["two"])
+        self.assertEqual(
+            ids("--worker", "former", "--worker", "renamed"), ["one", "four"]
+        )
+        self.assertEqual(len(ids("--worker", "former-extra", "--last", "0")), 22)
+        text = self._cli("runs", "--worker", "former", "--include-incomplete")
+        self.assertEqual(text.returncode, 0, text.stderr)
+        self.assertIn("three", text.stdout)
+        self.assertIn("unknown", text.stdout)
+        self.assertNotIn("more-", text.stdout)
+        self.assertIn("incomplete_tail", text.stderr)
+
     def test_unfinished_launch_is_unknown_until_matching_finish(self):
         self.env["CODEX_THREAD_ID"] = "mine"
         self.runs_dir.mkdir(exist_ok=True)
