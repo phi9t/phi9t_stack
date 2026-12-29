@@ -14,6 +14,7 @@ from contextlib import closing
 from pathlib import Path
 
 from scripts.automata_ops import tasks as ledger
+from tests.cohort import write_agent_profile
 
 CLI = Path(__file__).resolve().parents[1] / "scripts" / "automata.py"
 
@@ -70,10 +71,22 @@ class TaskCliTests(unittest.TestCase):
             "PYTHONDONTWRITEBYTECODE": "1",
         }
         self.runs = self.root / "runs"
+        self.agents_dir = self.root / "agents"
+        write_agent_profile(
+            self.agents_dir,
+            "fixture-worker",
+            executable="fixture-worker",
+            exec_args=["codex", "exec"],
+            default_model="fixture-model",
+        )
         config = self.root / "config.json"
         config.write_text(
             json.dumps(
-                {"runs_dir": str(self.runs), "repos_root": str(self.root / "repos")}
+                {
+                    "runs_dir": str(self.runs),
+                    "repos_root": str(self.root / "repos"),
+                    "agents_dir": str(self.agents_dir),
+                }
             )
         )
         self.cmd = [
@@ -85,7 +98,7 @@ class TaskCliTests(unittest.TestCase):
             "--db",
             str(self.root / "tasks.sqlite3"),
         ]
-        worker = self.root / "paimodex"
+        worker = self.root / "fixture-worker"
         worker.write_text(f"#!{sys.executable}\n{WORKER}")
         worker.chmod(0o700)
         self.answer = self.root / "answer"
@@ -102,7 +115,7 @@ class TaskCliTests(unittest.TestCase):
             "id": name,
             "repo": "phi9t_stack",
             "base": "a" * 40,
-            "worker": "paimodex",
+            "worker": "fixture-worker",
             "objective": "Copy prerequisites or produce the fixture value",
             "scope": "Only write the result in this Estate",
             "priority": priority,
@@ -270,7 +283,7 @@ class TaskCliTests(unittest.TestCase):
             self.assertEqual(json.loads(out)["state"], "accepted")
 
     def test_wrong_run_cannot_retire_and_replay_requires_review(self):
-        worker = self.root / "paimodex"
+        worker = self.root / "fixture-worker"
         worker.write_text(worker.read_text() + "\nraise SystemExit(3)\n")
         self.init(self.task("a"))
         self.cli("run", ok=False)
@@ -293,7 +306,7 @@ class TaskCliTests(unittest.TestCase):
         )
 
     def test_missing_and_redirected_results_are_rejected(self):
-        worker = self.root / "paimodex"
+        worker = self.root / "fixture-worker"
         self.init(self.task("a"))
         worker.write_text(f"#!{sys.executable}\n")
         self.cli("run", ok=False)

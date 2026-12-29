@@ -11,7 +11,7 @@ from vignette.execution import verify, walk
 from vignette.language import compile_entity, event
 
 from models.automata.handoff import CohortHandoff
-from tests.cohort import audit_result, write_worker
+from tests.cohort import audit_result, write_agent_profile, write_worker
 
 CLI = Path(__file__).resolve().parents[1] / "scripts" / "automata.py"
 
@@ -39,7 +39,16 @@ class HandoffObservations(unittest.TestCase):
                     self.check_audit(Path(tmp).resolve(), valid, inner, expected)
 
     def check_audit(self, root: Path, valid: bool, inner: int, expected: str):
-        worker = root / "paimodex"
+        worker = root / "fixture-worker"
+        agents_dir = root / "agents"
+        write_agent_profile(
+            agents_dir,
+            worker.name,
+            executable=worker.name,
+            exec_args=["codex", "exec"],
+            default_model="fixture-model",
+            boundaries=["oss", "private"],
+        )
         payload = json.dumps(audit_result(worker.name, ok=inner == 0)) if valid else "{"
         write_worker(
             worker,
@@ -58,8 +67,11 @@ class HandoffObservations(unittest.TestCase):
             [sys.executable, "-B", str(CLI), *args],
             cwd=root,
             env={
-                key: str(root)
-                for key in ("HOME", "PATH", "AUTOMATA_RUNS_DIR", "TMPDIR")
+                **{
+                    key: str(root)
+                    for key in ("HOME", "PATH", "AUTOMATA_RUNS_DIR", "TMPDIR")
+                },
+                "AUTOMATA_AGENTS_DIR": str(agents_dir),
             },
             text=True,
             capture_output=True,

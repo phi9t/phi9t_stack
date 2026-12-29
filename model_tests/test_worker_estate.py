@@ -15,6 +15,7 @@ from vignette.language import compile_entity, event
 from models.automata.lineage import ThreadView
 from models.automata.task import TaskAcceptance
 from models.automata.worker import WorkerEstate
+from tests.cohort import write_agent_profile
 
 CLI = Path(__file__).resolve().parents[1] / "scripts" / "automata.py"
 
@@ -26,11 +27,20 @@ class Observations(unittest.TestCase):
         self.root = Path(directory.name).resolve()
         self.runs = self.root / "runs"
         self.runs.mkdir()
+        self.agents_dir = self.root / "agents"
+        write_agent_profile(
+            self.agents_dir,
+            "fixture-worker",
+            executable="fixture-worker",
+            exec_args=["codex", "exec"],
+            default_model="fixture-model",
+        )
         self.ledger = self.runs / "ledger.jsonl"
         self.env = {
             "HOME": str(self.root),
             "PATH": str(self.root),
             "AUTOMATA_RUNS_DIR": str(self.runs),
+            "AUTOMATA_AGENTS_DIR": str(self.agents_dir),
             "CODEX_THREAD_ID": "one",
             "CODEX_TOOL_CALL_ID": "first",
             "TMPDIR": str(self.root),
@@ -56,7 +66,7 @@ class Observations(unittest.TestCase):
     def test_task_acceptance(self):
         ir = compile_entity(TaskAcceptance)
         verify(ir, termination=True)
-        worker = self.root / "paimodex"
+        worker = self.root / "fixture-worker"
         worker.write_text(
             f"#!{sys.executable}\n"
             "from pathlib import Path\n"
@@ -83,7 +93,7 @@ class Observations(unittest.TestCase):
                     "id": "test",
                     "repo": "fixture",
                     "base": "0" * 40,
-                    "worker": "paimodex",
+                    "worker": "fixture-worker",
                     "objective": "produce a JSON object",
                     "scope": "private Estate",
                     "checks": [rule("truth", {"pass": hard})],
@@ -111,7 +121,7 @@ class Observations(unittest.TestCase):
         )
         self.assertEqual(refusal["verdict"], denied["phase"])
         self.assertEqual(list(self.runs.iterdir()), [])
-        worker = self.root / "paimodex"
+        worker = self.root / "fixture-worker"
         worker.write_text(
             f"#!{sys.executable}\n"
             + """
@@ -142,7 +152,7 @@ sys.exit(1 if action == 'failed' else 0)
                 receipt = self.cli(
                     "delegate",
                     "--worker",
-                    "paimodex",
+                    "fixture-worker",
                     "--timeout",
                     "1" if case == "timeout" else "8",
                     *options,
@@ -211,7 +221,7 @@ sys.exit(1 if action == 'failed' else 0)
                     thread = "one" if shared or run == "a" else "two"
                     record = dict(
                         run_id=run,
-                        worker="paimodex",
+                        worker="fixture-worker",
                         event="finished" if finish else "started",
                         thread_sha256=hashlib.sha256(thread.encode()).hexdigest(),
                         call_sha256=hashlib.sha256(run.encode()).hexdigest(),

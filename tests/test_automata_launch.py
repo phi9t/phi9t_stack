@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.cohort import write_agent_profile
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ENTRYPOINT = REPO_ROOT / "scripts" / "automata"
 CLI = REPO_ROOT / "scripts" / "automata.py"
@@ -50,10 +52,24 @@ class AutomataLaunchTests(unittest.TestCase):
             json.dumps({"schema": "automata.manifest/v1", "repos": []}),
             encoding="utf-8",
         )
+        self.agents_dir = self.tmp / "agents"
+        write_agent_profile(
+            self.agents_dir,
+            "routed-a",
+            executable="router-cli",
+            exec_args=["exec"],
+            transport="router",
+            discovery={"mode": "status_command", "args": ["status"]},
+            default_model="fixture",
+        )
         self.config = self.tmp / "config.json"
         self.config.write_text(
             json.dumps(
-                {"oss_manifest": str(manifest), "runs_dir": str(self.tmp / "runs")}
+                {
+                    "oss_manifest": str(manifest),
+                    "runs_dir": str(self.tmp / "runs"),
+                    "agents_dir": str(self.agents_dir),
+                }
             ),
             encoding="utf-8",
         )
@@ -148,12 +164,12 @@ class AutomataLaunchTests(unittest.TestCase):
             src = shutil.which(tool)
             self.assertIsNotNone(src, tool)
             (self.bins / tool).symlink_to(src)
-        pdx = self.bins / "pdx"
+        router = self.bins / "router-cli"
         _fake_uv(
-            pdx,
+            router,
             "#!/usr/bin/env python3\nimport sys\n"
             "assert sys.version_info >= (3,13)\n"
-            "print('fixture inkodex x x live')\n",
+            "print('fixture routed-a x x live')\n",
         )
         env = {
             "PATH": str(self.bins),
@@ -209,7 +225,7 @@ class AutomataLaunchTests(unittest.TestCase):
         )
         self.assertEqual(success.returncode, 0, success.stderr)
         rows = {w["worker"]: w["status"] for w in json.loads(success.stdout)["workers"]}
-        self.assertEqual(rows["inkodex"], "live")
+        self.assertEqual(rows["routed-a"], "live")
         self.assertFalse((self.tmp / "runs").exists())
 
     def test_missing_uv_refuses_before_dispatch(self):

@@ -1,7 +1,53 @@
 """Synthetic file handoffs shared by the CLI and model checks."""
 
+import json
 import sys
 from pathlib import Path
+
+
+def write_agent_profile(
+    agents_dir: Path,
+    worker: str,
+    *,
+    executable: str | None = None,
+    exec_args: list[str] | None = None,
+    transport: str | None = None,
+    discovery: dict | None = None,
+    default_model: str = "fixture-model",
+    allowed_models: list[str] | None = None,
+    boundaries: list[str] | None = None,
+    ignore_user_config: bool = False,
+) -> Path:
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    exe = executable or worker
+    doc = {
+        "worker": worker,
+        "executable": exe,
+        "exec_args": ["exec"] if exec_args is None else exec_args,
+        "transport": transport or Path(exe).name,
+        "discovery": discovery or {"mode": "executable"},
+        "default_model": default_model,
+        "allowed_models": allowed_models or [default_model],
+        "default_sandbox": "workspace-write",
+        "allowed_sandboxes": ["read-only", "workspace-write"],
+        "boundaries": boundaries or ["oss", "byted", "private"],
+        "hermetic": {
+            "ignore_user_config": ignore_user_config,
+            "strict_config": True,
+            "ignore_rules": True,
+            "read_memories": False,
+            "subagents": False,
+            "web_search": "disabled",
+        },
+        "grants": {
+            "ssh": False,
+            "kerberos": False,
+            "network_proxy": False,
+        },
+    }
+    path = agents_dir / f"{worker}.json"
+    path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return path
 
 
 def write_worker(worker: Path, body: str) -> None:

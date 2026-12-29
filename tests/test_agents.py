@@ -1,4 +1,4 @@
-"""Tests for instance-relative config, agent profiles, policy gate, and hermetic exec."""
+"""Tests for instance-relative config, declarative agent profiles, policy gate, and hermetic exec."""
 
 from __future__ import annotations
 
@@ -67,30 +67,21 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
             "Follow repository AGENTS.md strictly.\n", encoding="utf-8"
         )
         _write_json(
-            self.agents_dir / "paimodex.json",
+            self.agents_dir / "direct-agent.json",
             {
-                "worker": "paimodex",
-                "transport": "paimodex",
-                "default_model": "autogemini",
-                "default_chain": [
-                    "autogemini",
-                    "modelhub/dpsk-v4.1-flash",
-                    "agentplan/kimi-k3.1-pro",
-                ],
-                "allowed_models": [
-                    "autogemini",
-                    "modelhub/dpsk-v4.1-flash",
-                    "agentplan/deepseek-v4.1-flash-1214",
-                    "agentplan/kimi-k3.1-pro",
-                    "agentplan/glm-5.4",
-                    "agentplan/gpt-6.1-sol",
-                    "agentplan/gpt-6.2-sol",
-                ],
+                "worker": "direct-agent",
+                "executable": "direct-cli",
+                "exec_args": ["codex", "exec"],
+                "transport": "direct-cli",
+                "discovery": {"mode": "executable"},
+                "default_model": "model-primary",
+                "default_chain": ["model-primary", "model-fallback"],
+                "allowed_models": ["model-primary", "model-fallback"],
                 "default_effort": "medium",
                 "allowed_efforts": ["low", "medium", "high", "xhigh"],
                 "default_sandbox": "workspace-write",
                 "allowed_sandboxes": ["read-only", "workspace-write"],
-                "boundaries": ["oss", "byted"],
+                "boundaries": ["oss", "private"],
                 "hermetic": {
                     "ignore_user_config": True,
                     "strict_config": True,
@@ -108,17 +99,20 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
             },
         )
         _write_json(
-            self.agents_dir / "inkodex.json",
+            self.agents_dir / "routed-agent.json",
             {
-                "worker": "inkodex",
-                "transport": "pdx",
-                "default_model": "inkling-2-mini",
-                "allowed_models": ["inkling-2-mini"],
+                "worker": "routed-agent",
+                "executable": "router-cli",
+                "exec_args": ["exec"],
+                "transport": "router-cli",
+                "discovery": {"mode": "status_command", "args": ["status"]},
+                "default_model": "routed-model-v1",
+                "allowed_models": ["routed-model-v1"],
                 "default_effort": "medium",
                 "allowed_efforts": ["low", "medium", "high", "xhigh"],
                 "default_sandbox": "workspace-write",
                 "allowed_sandboxes": ["read-only", "workspace-write"],
-                "boundaries": ["oss", "byted"],
+                "boundaries": ["oss", "private"],
                 "hermetic": {
                     "ignore_user_config": False,
                     "strict_config": True,
@@ -135,14 +129,13 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
             },
         )
 
-        # Fake paimodex & pdx binaries that record argv + env and write -o last_message.md.
         worker_body = (
             f"#!{sys.executable}\n"
             "import json, os, sys\n"
             "from pathlib import Path\n"
             "argv = sys.argv[1:]\n"
             "if argv == ['status']:\n"
-            "    print('inkling-2-mini inkodex x x live')\n"
+            "    print('routed-model-v1 routed-agent x x live')\n"
             "    sys.exit(0)\n"
             "record = {\n"
             "    'argv': argv,\n"
@@ -155,8 +148,8 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
             "    out.write_text('final message from last_message.md\\n', encoding='utf-8')\n"
             "print('stdout noise')\n"
         )
-        _write_executable(self.bins / "paimodex", worker_body)
-        _write_executable(self.bins / "pdx", worker_body)
+        _write_executable(self.bins / "direct-cli", worker_body)
+        _write_executable(self.bins / "router-cli", worker_body)
 
     def tearDown(self) -> None:
         self.td.cleanup()
@@ -198,6 +191,38 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         self.assertTrue(checks["agent_profiles"]["ok"])
         self.assertIn("2 valid", checks["agent_profiles"]["detail"])
 
+    def test_new_agent_profile_registers_without_modifying_cli(self) -> None:
+        _write_executable(
+            self.bins / "custom-cli",
+            f"#!{sys.executable}\nimport sys\nprint('custom ok')\n",
+        )
+        _write_json(
+            self.agents_dir / "custom-agent.json",
+            {
+                "worker": "custom-agent",
+                "executable": "custom-cli",
+                "exec_args": ["run"],
+                "transport": "custom",
+                "discovery": {"mode": "executable"},
+                "default_model": "custom-m1",
+                "allowed_models": ["custom-m1"],
+                "default_sandbox": "read-only",
+                "allowed_sandboxes": ["read-only"],
+                "boundaries": ["oss"],
+                "hermetic": {"ignore_user_config": True},
+                "grants": {},
+            },
+        )
+        listed = json.loads(self._cli("workers", "--json").stdout)["workers"]
+        names = [row["worker"] for row in listed]
+        self.assertIn("custom-agent", names)
+        res = self._cli("delegate", "--worker", "custom-agent", "--json", "--", "ping")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        receipt = json.loads(res.stdout)
+        self.assertEqual(receipt["worker"], "custom-agent")
+        self.assertEqual(receipt["model"], "custom-m1")
+        self.assertEqual(receipt["sandbox"], "read-only")
+
     def test_instance_config_rejects_symlink_and_work_dir_escape(self) -> None:
         outside = self.tmp / "outside-agents"
         outside.mkdir()
@@ -231,7 +256,7 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         self.assertNotEqual(res2.returncode, 0)
         self.assertIn("path_not_contained", res2.stderr)
 
-    def test_paimodex_hermetic_launch_pins_autogemini_and_excludes_ungranted_env(
+    def test_direct_agent_hermetic_launch_pins_model_and_excludes_ungranted_env(
         self,
     ) -> None:
         task_dir = self.work / "task-a"
@@ -239,7 +264,7 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         res = self._cli(
             "delegate",
             "--worker",
-            "paimodex",
+            "direct-agent",
             "--scope",
             "smoke",
             "--sandbox",
@@ -255,7 +280,7 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         receipt = json.loads(res.stdout)
         self.assertEqual(receipt["verdict"], "ok")
-        self.assertEqual(receipt["model"], "autogemini")
+        self.assertEqual(receipt["model"], "model-primary")
         self.assertEqual(receipt["sandbox"], "read-only")
         self.assertEqual(receipt["effort"], "high")
         self.assertEqual(receipt["grants"], [])
@@ -278,7 +303,7 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         self.assertIn("--no-read-memories", argv)
         self.assertIn("--no-subagents", argv)
         self.assertEqual(argv[argv.index("--web-search") + 1], "disabled")
-        self.assertEqual(argv[argv.index("--model") + 1], "autogemini")
+        self.assertEqual(argv[argv.index("--model") + 1], "model-primary")
         self.assertEqual(argv[argv.index("--effort") + 1], "high")
         self.assertEqual(argv[argv.index("--sandbox") + 1], "read-only")
         self.assertEqual(argv[argv.index("-C") + 1], str(task_dir))
@@ -287,7 +312,6 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         self.assertTrue(argv[-1].startswith("Follow repository AGENTS.md strictly."))
         self.assertTrue(argv[-1].endswith("\n\ninspect"))
 
-        # Ungranted auth & proxy vars are omitted from worker_env AND excluded in Codex tool shell.
         self.assertIsNone(observed["env"]["SSH_AUTH_SOCK"])
         self.assertIsNone(observed["env"]["KRB5CCNAME"])
         self.assertIsNone(observed["env"]["HTTP_PROXY"])
@@ -300,23 +324,23 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         self.assertIn("HTTP_PROXY", excluded)
 
         run_meta = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-        self.assertEqual(run_meta["model"], "autogemini")
+        self.assertEqual(run_meta["model"], "model-primary")
         self.assertEqual(run_meta["profile_sha256"], receipt["profile_sha256"])
 
-    def test_pdx_hermetic_launch_omits_ignore_user_config(self) -> None:
+    def test_routed_agent_omits_ignore_user_config_per_profile(self) -> None:
         res = self._cli(
             "delegate",
             "--worker",
-            "inkodex",
+            "routed-agent",
             "--scope",
-            "pdx-smoke",
+            "routed-smoke",
             "--json",
             "--",
             "check",
         )
         self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
         receipt = json.loads(res.stdout)
-        self.assertEqual(receipt["model"], "inkling-2-mini")
+        self.assertEqual(receipt["model"], "routed-model-v1")
         self.assertEqual(receipt["sandbox"], "workspace-write")
         self.assertEqual(receipt["effort"], "medium")
         self.assertFalse(receipt["hermetic"]["ignore_user_config"])
@@ -332,23 +356,19 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         self.assertNotIn("--ignore-user-config", argv)
         self.assertIn("--strict-config", argv)
         self.assertIn("--ignore-rules", argv)
-        self.assertEqual(argv[argv.index("--model") + 1], "inkling-2-mini")
+        self.assertEqual(argv[argv.index("--model") + 1], "routed-model-v1")
         self.assertEqual(argv[argv.index("--sandbox") + 1], "workspace-write")
 
     def test_refused_launches_create_zero_runs_and_exit_2(self) -> None:
         cases = [
-            (["--worker", "paimodex", "--model", "agentplan/gpt-6.2-astra"], "denied"),
-            (["--worker", "paimodex", "--model", "modelhub/gemini-4-neon"], "denied"),
-            (
-                ["--worker", "paimodex", "--model", "modelhub/gemini-4-neon-sg"],
-                "denied",
-            ),
-            (["--worker", "paimodex", "--effort", "max"], "denied"),
-            (["--worker", "paimodex", "--grant", "ssh"], "denied"),
+            (["--worker", "direct-agent", "--model", "disallowed-model"], "denied"),
+            (["--worker", "direct-agent", "--effort", "max"], "denied"),
+            (["--worker", "direct-agent", "--grant", "ssh"], "denied"),
+            (["--worker", "unconfigured-agent"], "unauthorized"),
             (
                 [
                     "--worker",
-                    "paimodex",
+                    "direct-agent",
                     "--sandbox",
                     "workspace-write",
                     "--workdir",
@@ -368,12 +388,13 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
 
     def test_profile_boundary_intersection_narrows_and_cannot_widen(self) -> None:
         _write_json(
-            self.agents_dir / "paimodex.json",
+            self.agents_dir / "direct-agent.json",
             {
-                "worker": "paimodex",
-                "transport": "paimodex",
-                "default_model": "autogemini",
-                "allowed_models": ["autogemini"],
+                "worker": "direct-agent",
+                "executable": "direct-cli",
+                "exec_args": ["codex", "exec"],
+                "default_model": "model-primary",
+                "allowed_models": ["model-primary"],
                 "default_sandbox": "read-only",
                 "allowed_sandboxes": ["read-only"],
                 "boundaries": ["oss"],
@@ -384,8 +405,9 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         res = self._cli(
             "delegate",
             "--worker",
-            "paimodex",
-            "--allow-byted",
+            "direct-agent",
+            "--allow-boundary",
+            "private",
             "--json",
             "--",
             "hello",
@@ -394,26 +416,6 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         receipt = json.loads(res.stdout)
         self.assertEqual(receipt["verdict"], "refused")
         self.assertIn("denies boundary", receipt["error"])
-        self.assertEqual(list(self.runs.iterdir()), [])
-
-    def test_invalid_pdx_profile_with_ignore_user_config_fails_closed(self) -> None:
-        _write_json(
-            self.agents_dir / "inkodex.json",
-            {
-                "worker": "inkodex",
-                "transport": "pdx",
-                "default_model": "inkling-2-mini",
-                "allowed_models": ["inkling-2-mini"],
-                "default_sandbox": "workspace-write",
-                "allowed_sandboxes": ["workspace-write"],
-                "boundaries": ["oss"],
-                "hermetic": {"ignore_user_config": True},
-                "grants": {},
-            },
-        )
-        res = self._cli("delegate", "--worker", "inkodex", "--json", "--", "hello")
-        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-        self.assertEqual(json.loads(res.stdout)["verdict"], "refused")
         self.assertEqual(list(self.runs.iterdir()), [])
 
     def test_task_shares_fail_closed_model_policy(self) -> None:
@@ -427,8 +429,8 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
                         "id": "bad-model-task",
                         "repo": "fixture",
                         "base": "0" * 40,
-                        "worker": "paimodex",
-                        "model": "agentplan/gpt-6.2-astra",
+                        "worker": "direct-agent",
+                        "model": "disallowed-model",
                         "objective": "should refuse",
                         "scope": "private",
                         "checks": [
@@ -455,6 +457,297 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         self.assertEqual(data["state"], "refused")
         self.assertEqual(list(self.runs.iterdir()), [])
         self.assertEqual(stat.S_IMODE(db.lstat().st_mode), 0o600)
+
+    def test_directory_agents_backends_skills_context_and_discovery(self) -> None:
+        backends = self.agents_dir / "backends"
+        shared_ctx = self.agents_dir / "shared" / "context"
+        shared_skills = self.agents_dir / "shared" / "skills" / "shared-helper"
+        local_skill = self.agents_dir / "spec-writer" / "skills" / "spec-author"
+        other_skill = self.agents_dir / "spec-auditor" / "skills" / "spec-audit"
+        shared_ctx.mkdir(parents=True)
+        shared_skills.mkdir(parents=True)
+        local_skill.mkdir(parents=True)
+        other_skill.mkdir(parents=True)
+
+        (shared_ctx / "conventions.md").write_text("Use jj only.\n", encoding="utf-8")
+        (shared_skills / "SKILL.md").write_text(
+            '---\nname: shared-helper\ndescription: "Shared helper skill."\n---\n\n# Shared\n',
+            encoding="utf-8",
+        )
+        (local_skill / "SKILL.md").write_text(
+            '---\nname: spec-author\ndescription: "Author specs."\n---\n\n# Author\n',
+            encoding="utf-8",
+        )
+        (other_skill / "SKILL.md").write_text(
+            '---\nname: spec-audit\ndescription: "Audit specs."\n---\n\n# Audit\n',
+            encoding="utf-8",
+        )
+
+        _write_json(
+            backends / "direct-b.json",
+            {
+                "name": "direct-b",
+                "executable": "direct-cli",
+                "exec_args": ["codex", "exec"],
+                "discovery": {"mode": "executable"},
+                "ignore_user_config": True,
+                "max_boundaries": ["oss", "private"],
+            },
+        )
+        _write_json(
+            backends / "router-b.json",
+            {
+                "name": "router-b",
+                "executable": "router-cli",
+                "exec_args": ["exec"],
+                "discovery": {"mode": "status_command", "args": ["status"]},
+                "ignore_user_config": False,
+                "max_boundaries": ["oss"],
+                "codex_home_env": "ROUTER_CODEX_HOME",
+            },
+        )
+        _write_json(
+            self.agents_dir / "spec-writer" / "agent.json",
+            {
+                "name": "spec-writer",
+                "focus": "Write formal specs and models.",
+                "capabilities": ["modeling", "formal-spec"],
+                "repos": ["demo-repo"],
+                "backend": "direct-b",
+                "default_model": "model-primary",
+                "allowed_models": ["model-primary"],
+                "default_effort": "medium",
+                "allowed_efforts": ["low", "medium", "high"],
+                "default_sandbox": "workspace-write",
+                "allowed_sandboxes": ["read-only", "workspace-write"],
+                "boundaries": ["oss"],
+                "context": [
+                    "context/spec-rules.md",
+                    "shared/context/conventions.md",
+                ],
+                "skills": {
+                    "phi9t": ["phi9t-verify"],
+                    "shared": ["shared-helper"],
+                    "local": True,
+                },
+            },
+        )
+        (self.agents_dir / "spec-writer" / "instructions.md").write_text(
+            "You are the spec writer.\n", encoding="utf-8"
+        )
+        (self.agents_dir / "spec-writer" / "context").mkdir(parents=True)
+        (self.agents_dir / "spec-writer" / "context" / "spec-rules.md").write_text(
+            "Never weaken guards.\n", encoding="utf-8"
+        )
+
+        # Router backend emits status rows keyed by provider_worker ("routed-agent").
+        _write_json(
+            self.agents_dir / "spec-auditor" / "agent.json",
+            {
+                "name": "spec-auditor",
+                "focus": "Audit formal specs read-only.",
+                "capabilities": ["review"],
+                "repos": ["demo-repo"],
+                "backend": "router-b",
+                "provider_worker": "routed-agent",
+                "default_model": "routed-model-v1",
+                "allowed_models": ["routed-model-v1"],
+                "default_sandbox": "read-only",
+                "allowed_sandboxes": ["read-only"],
+                "boundaries": ["oss"],
+                "skills": {"phi9t": ["phi9t-review"], "local": True},
+            },
+        )
+        (self.agents_dir / "spec-auditor" / "instructions.md").write_text(
+            "You are the spec auditor.\n", encoding="utf-8"
+        )
+
+        # Discovery & filtering.
+        filtered = json.loads(
+            self._cli(
+                "agents",
+                "--repo",
+                "demo-repo",
+                "--capability",
+                "modeling",
+                "--boundary",
+                "oss",
+                "--json",
+            ).stdout
+        )["agents"]
+        self.assertEqual([a["name"] for a in filtered], ["spec-writer"])
+        self.assertEqual(
+            [s["name"] for s in filtered[0]["skills"]],
+            ["phi9t-verify", "shared-helper", "spec-author"],
+        )
+
+        shown = json.loads(
+            self._cli("agents", "show", "spec-auditor", "--json").stdout
+        )["agent"]
+        self.assertEqual(shown["backend"], "router-b")
+        self.assertEqual(shown["provider_worker"], "routed-agent")
+        self.assertEqual(shown["status"], "live")
+        self.assertEqual(
+            [s["name"] for s in shown["skills"]], ["phi9t-review", "spec-audit"]
+        )
+
+        # Launch spec-writer with --agent and verify bundle + developer_instructions.
+        writer_res = self._cli(
+            "delegate",
+            "--agent",
+            "spec-writer",
+            "--sandbox",
+            "read-only",
+            "--json",
+            "--",
+            "model check",
+        )
+        self.assertEqual(
+            writer_res.returncode, 0, writer_res.stdout + writer_res.stderr
+        )
+        writer_receipt = json.loads(writer_res.stdout)
+        self.assertEqual(writer_receipt["agent"], "spec-writer")
+        self.assertEqual(writer_receipt["backend"], "direct-b")
+        self.assertEqual(
+            writer_receipt["skills"],
+            ["phi9t-verify", "shared-helper", "spec-author"],
+        )
+        self.assertEqual(
+            writer_receipt["context_files"], ["spec-rules.md", "conventions.md"]
+        )
+        self.assertEqual(writer_receipt["agent_digest"], filtered[0]["agent_digest"])
+
+        run_dir = self.runs / writer_receipt["run_id"]
+        bundle = run_dir / "agent"
+        self.assertEqual(stat.S_IMODE(bundle.stat().st_mode), 0o500)
+        self.assertEqual(
+            stat.S_IMODE((bundle / "instructions.md").stat().st_mode), 0o400
+        )
+        self.assertTrue((bundle / "skills" / "spec-author" / "SKILL.md").is_file())
+        self.assertFalse((bundle / "skills" / "spec-audit").exists())
+        self.assertTrue((bundle / "context" / "spec-rules.md").is_file())
+        self.assertTrue((bundle / "context" / "conventions.md").is_file())
+
+        observed = json.loads(
+            (run_dir / "estate" / "artifacts" / "observed.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        argv = observed["argv"]
+        self.assertIn("skills.include_instructions=false", argv)
+        self.assertIn("skills.bundled.enabled=false", argv)
+        dev_arg = next(a for a in argv if a.startswith("developer_instructions="))
+        dev_text = json.loads(dev_arg.split("=", 1)[1])
+        self.assertIn("You are the spec writer.", dev_text)
+        self.assertIn("spec-author", dev_text)
+        self.assertNotIn("spec-audit", dev_text)
+        self.assertIn("spec-rules.md", dev_text)
+        self.assertIn("conventions.md", dev_text)
+
+        # Launch spec-auditor and verify codex-home skills materialization + env injection.
+        _write_executable(
+            self.bins / "router-cli",
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "if sys.argv[1:] == ['status']:\n"
+            "    print('routed-model-v1 routed-agent x x live')\n"
+            "    sys.exit(0)\n"
+            "Path('artifacts/ch.json').write_text(json.dumps({'ch': os.environ.get('ROUTER_CODEX_HOME'), 'argv': sys.argv[1:]}))\n",
+        )
+        aud_res = self._cli(
+            "delegate",
+            "--agent",
+            "spec-auditor",
+            "--json",
+            "--",
+            "audit",
+        )
+        self.assertEqual(aud_res.returncode, 0, aud_res.stdout + aud_res.stderr)
+        aud_receipt = json.loads(aud_res.stdout)
+        aud_run = self.runs / aud_receipt["run_id"]
+        ch_obs = json.loads((aud_run / "estate" / "artifacts" / "ch.json").read_text())
+        self.assertEqual(ch_obs["ch"], str(aud_run / "codex-home"))
+        self.assertTrue(
+            (aud_run / "codex-home" / "skills" / "spec-audit" / "SKILL.md").is_file()
+        )
+        self.assertFalse((aud_run / "codex-home" / "skills" / "spec-author").exists())
+
+    def test_directory_agent_rejects_widened_boundary_missing_skill_and_symlink(
+        self,
+    ) -> None:
+        backends = self.agents_dir / "backends"
+        _write_json(
+            backends / "oss-only.json",
+            {
+                "name": "oss-only",
+                "executable": "direct-cli",
+                "exec_args": ["codex", "exec"],
+                "discovery": {"mode": "executable"},
+                "ignore_user_config": True,
+                "max_boundaries": ["oss"],
+            },
+        )
+        bad_dir = self.agents_dir / "bad-agent"
+        _write_json(
+            bad_dir / "agent.json",
+            {
+                "name": "bad-agent",
+                "focus": "Should fail boundary check.",
+                "backend": "oss-only",
+                "default_model": "m1",
+                "allowed_models": ["m1"],
+                "default_sandbox": "read-only",
+                "allowed_sandboxes": ["read-only"],
+                "boundaries": ["oss", "private"],
+            },
+        )
+        res = self._cli("delegate", "--agent", "bad-agent", "--json", "--", "ping")
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(json.loads(res.stdout)["verdict"], "refused")
+        self.assertEqual(list(self.runs.iterdir()), [])
+
+        _write_json(
+            bad_dir / "agent.json",
+            {
+                "name": "bad-agent",
+                "focus": "Should fail missing skill check.",
+                "backend": "oss-only",
+                "default_model": "m1",
+                "allowed_models": ["m1"],
+                "default_sandbox": "read-only",
+                "allowed_sandboxes": ["read-only"],
+                "boundaries": ["oss"],
+                "skills": {"phi9t": ["does-not-exist"]},
+            },
+        )
+        res2 = self._cli("delegate", "--agent", "bad-agent", "--json", "--", "ping")
+        self.assertEqual(res2.returncode, 2)
+        self.assertEqual(json.loads(res2.stdout)["verdict"], "refused")
+        self.assertEqual(list(self.runs.iterdir()), [])
+
+        outside = self.tmp / "secret.md"
+        outside.write_text("outside", encoding="utf-8")
+        (bad_dir / "context").mkdir(parents=True, exist_ok=True)
+        (bad_dir / "context" / "leak.md").symlink_to(outside)
+        _write_json(
+            bad_dir / "agent.json",
+            {
+                "name": "bad-agent",
+                "focus": "Should fail symlink check.",
+                "backend": "oss-only",
+                "default_model": "m1",
+                "allowed_models": ["m1"],
+                "default_sandbox": "read-only",
+                "allowed_sandboxes": ["read-only"],
+                "boundaries": ["oss"],
+                "context": ["context/leak.md"],
+            },
+        )
+        res3 = self._cli("delegate", "--agent", "bad-agent", "--json", "--", "ping")
+        self.assertEqual(res3.returncode, 2)
+        self.assertEqual(json.loads(res3.stdout)["verdict"], "refused")
+        self.assertEqual(list(self.runs.iterdir()), [])
 
 
 if __name__ == "__main__":

@@ -3,8 +3,8 @@
 #
 # Selects a uv-managed interpreter explicitly instead of letting the
 # caller's `python3` on PATH decide. The base library stays Python 3.9
-# compatible; this launcher requires a managed 3.13+ runtime so pdx
-# worker discovery and execution use the same interpreter. Refuses
+# compatible; this launcher requires a managed 3.13+ runtime so Python
+# worker launchers use the same interpreter. Refuses
 # before dispatch when uv or the selected runtime is unavailable.
 # Provision the managed Python runtime before invoking this launcher.
 set -euo pipefail

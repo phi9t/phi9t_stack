@@ -103,8 +103,15 @@ def validate(plan: object, workers: set[str]) -> list[dict]:
     tasks: list[dict] = []
     edges: dict[str, list[str]] = {}
     for raw in doc["tasks"]:
+        normalized = dict(raw) if isinstance(raw, dict) else raw
+        if (
+            isinstance(normalized, dict)
+            and "agent" in normalized
+            and "worker" not in normalized
+        ):
+            normalized["worker"] = normalized.pop("agent")
         _fields(
-            raw,
+            normalized,
             "task",
             {"id", "repo", "base", "worker", "objective", "scope", "checks"},
             "depends",
@@ -116,7 +123,7 @@ def validate(plan: object, workers: set[str]) -> list[dict]:
             "workdir",
             "grants",
         )
-        task: dict = {"depends": [], "priority": 100, "evaluators": [], **raw}
+        task: dict = {"depends": [], "priority": 100, "evaluators": [], **normalized}
         for key in ("id", "repo", "worker"):
             validate_identifier(task[key], key)
         if task["id"] in edges:

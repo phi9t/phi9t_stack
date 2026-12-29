@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.cohort import audit_result, write_worker
+from tests.cohort import audit_result, write_agent_profile, write_worker
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLI = REPO_ROOT / "scripts" / "automata.py"
@@ -62,16 +62,30 @@ def _make_local_origin(
 
 
 class AutomataCliTests(unittest.TestCase):
-    WORKER = "paimodex"
+    WORKER = "fixture-worker"
 
     def setUp(self) -> None:
         self.td = tempfile.TemporaryDirectory(prefix="automata-test-")
         self.tmp = Path(self.td.name)
         self.repos_root = self.tmp / "repos"
         self.runs_dir = self.tmp / "runs"
+        self.agents_dir = self.tmp / "agents"
         self.repos_root.mkdir()
+        write_agent_profile(
+            self.agents_dir,
+            self.WORKER,
+            executable=self.WORKER,
+            exec_args=["codex", "exec"],
+            transport=self.WORKER,
+            discovery={"mode": "executable"},
+            default_model="fixture-model",
+            allowed_models=["fixture-model"],
+            boundaries=["oss", "byted", "private"],
+            ignore_user_config=True,
+        )
         self.env = dict(os.environ)
         self.env["HOME"] = str(self.tmp)
+        self.env["AUTOMATA_AGENTS_DIR"] = str(self.agents_dir)
         self.env.pop("AUTOMATA_ALLOW_BYTED", None)
         self.env.pop("AUTOMATA_ALLOW_BOUNDARIES", None)
         self.env.pop("AUTOMATA_REPOS_ROOT", None)
@@ -133,6 +147,7 @@ class AutomataCliTests(unittest.TestCase):
                 {
                     "repos_root": str(self.repos_root),
                     "runs_dir": str(self.runs_dir),
+                    "agents_dir": str(self.agents_dir),
                     "oss_manifest": str(self.manifest),
                     "profiles_dir": str(self.tmp / "profiles"),
                     "byted_manifest": str(self.legacy_manifest),

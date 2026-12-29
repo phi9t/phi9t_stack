@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
@@ -51,20 +51,9 @@ REPO_ROOT = SCRIPT_DIR.parent
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "automata" / "config.json"
 DEFAULT_OSS_MANIFEST = REPO_ROOT / "cohort" / "oss.json"
 DEFAULT_JJ_BIN = Path.home() / ".local" / "bin" / "jj"
-PAIMODEX_JJ_CONFIG = (
-    Path.home()
-    / ".local"
-    / "share"
-    / "paimon-isolated"
-    / "home"
-    / ".config"
-    / "jj"
-    / "config.toml"
-)
 HOST_JJ_CONFIG = Path.home() / ".config" / "jj" / "config.toml"
 
 LEGACY_BOUNDARY = "byted"
-AUTHORIZED_WORKERS = ("paimodex", "inkodex", "dsrv", "qwendo", "mustang")
 
 _REDACTION_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     (
@@ -265,12 +254,38 @@ class Runtime:
             base, _base_profiles(self.config.profiles_dir), self.providers
         )
 
+    @cached_property
+    def agent_profiles(self) -> dict[str, agents.AgentProfile]:
+        return agents.load_profiles(
+            self.config.agents_dir, phi9t_skills_root=REPO_ROOT / "skills"
+        )
+
+    @property
+    def known_workers(self) -> tuple[str, ...]:
+        return tuple(sorted(self.agent_profiles))
+
     def require_worker(self, worker: str, *, grants: set[str] | None = None) -> None:
-        if worker not in AUTHORIZED_WORKERS:
+        try:
+            protocol.validate_identifier(worker, "worker")
+        except protocol.SchemaError:
+            raise protocol.BoundaryDenied("worker", "unauthorized worker") from None
+        if worker not in self.agent_profiles:
             raise protocol.BoundaryDenied("worker", "unauthorized worker")
+        profile = self.agent_profiles[worker]
+        requested = grants if grants is not None else self.allowed
+        denied_boundaries = {b for b in requested if b and b not in profile.boundaries}
+        if denied_boundaries:
+            raise protocol.BoundaryDenied(
+                "worker",
+                f"worker profile denies boundary: {', '.join(sorted(denied_boundaries))}",
+            )
         for ref in self.refs:
             if ref.authorized_workers is not None:
-                if worker in ref.authorized_workers:
+                if (
+                    worker in ref.authorized_workers
+                    or profile.status_key in ref.authorized_workers
+                    or profile.backend_name in ref.authorized_workers
+                ):
                     continue
                 raise protocol.BoundaryDenied("worker", "worker denied by descriptor")
             if (
@@ -293,7 +308,12 @@ class Runtime:
         for provider in self.providers:
             if isinstance(provider, protocol.Provider):
                 workers = provider.spec.authorized_workers
-                if workers is not None and worker not in workers:
+                if (
+                    workers is not None
+                    and worker not in workers
+                    and profile.status_key not in workers
+                    and profile.backend_name not in workers
+                ):
                     raise protocol.BoundaryDenied("worker", "worker denied by provider")
 
 
@@ -357,6 +377,9 @@ def _load_runtime_config(args: argparse.Namespace) -> Runtime:
         repos_root=Path(os.environ.get("AUTOMATA_REPOS_ROOT") or config.repos_root),
         runs_dir=Path(os.environ.get("AUTOMATA_RUNS_DIR") or config.runs_dir),
         oss_manifest=Path(args.manifest or config.oss_manifest),
+        agents_dir=Path(os.environ["AUTOMATA_AGENTS_DIR"])
+        if os.environ.get("AUTOMATA_AGENTS_DIR")
+        else config.agents_dir,
     )
     grants = set(getattr(args, "global_grants", None) or [])
     grants.update(getattr(args, "allow_boundary", None) or [])
@@ -974,48 +997,93 @@ def _worker_launcher(executable: str) -> list[str]:
     return [executable]
 
 
-def _discover_workers() -> list[dict[str, Any]]:
-    pmx = shutil.which("paimodex")
-    workers = [
-        {
-            "worker": "paimodex",
-            "transport": "paimodex",
-            "model": "default",
-            "status": "live" if pmx else "missing",
-            "path": pmx or "",
-        }
-    ]
-    pdx = shutil.which("pdx")
+def _find_executable(executable: str) -> str | None:
+    if Path(executable).is_absolute():
+        return executable if os.access(executable, os.X_OK) else None
+    return shutil.which(executable)
+
+
+def _probe_status_command(
+    exe: str, args: tuple[str, ...], known_workers: set[str]
+) -> tuple[dict[str, tuple[str, str]], tuple[str, str]]:
     reported: dict[str, tuple[str, str]] = {}
-    fallback = ("-", "unavailable" if pdx else "missing_pdx")
-    if pdx:
-        try:
-            proc = subprocess.run(
-                [*_worker_launcher(pdx), "status"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                timeout=20,
+    fallback = ("-", "unavailable")
+    try:
+        proc = subprocess.run(
+            [*_worker_launcher(exe), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=20,
+        )
+    except UnsupportedWorkerLauncher:
+        return {}, ("-", "unsupported_launcher")
+    except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
+        return {}, fallback
+    if proc.returncode == 0:
+        for line in proc.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 5 and parts[1] in known_workers:
+                reported[parts[1]] = (parts[0], parts[-1])
+    return reported, fallback
+
+
+def _discover_workers(
+    profiles: Mapping[str, agents.AgentProfile],
+) -> list[dict[str, Any]]:
+    status_cache: dict[
+        tuple[str, tuple[str, ...]], tuple[dict[str, tuple[str, str]], tuple[str, str]]
+    ] = {}
+    known_status_keys = {
+        prof.status_key
+        for prof in profiles.values()
+        if prof.discovery.mode == "status_command"
+    }
+    workers: list[dict[str, Any]] = []
+    for name in sorted(profiles):
+        prof = profiles[name]
+        exe = _find_executable(prof.executable)
+        if prof.discovery.mode == "executable":
+            if not exe:
+                status = "missing"
+            else:
+                try:
+                    _worker_launcher(exe)
+                    status = "live"
+                except UnsupportedWorkerLauncher:
+                    status = "unsupported_launcher"
+            workers.append(
+                {
+                    "worker": name,
+                    "backend": prof.backend_name or prof.transport,
+                    "transport": prof.transport,
+                    "discovery_mode": prof.discovery.mode,
+                    "model": prof.default_model,
+                    "status": status,
+                    "path": exe or "",
+                }
             )
-        except UnsupportedWorkerLauncher:
-            fallback = ("-", "unsupported_launcher")
-            proc = None
-        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
-            proc = None
-        if proc is not None and proc.returncode == 0:
-            for line in proc.stdout.splitlines():
-                parts = line.split()
-                if len(parts) >= 5 and parts[1] in AUTHORIZED_WORKERS:
-                    reported[parts[1]] = (parts[0], parts[-1])
-    for name in ("inkodex", "dsrv", "qwendo", "mustang"):
-        model, status = reported.get(name, fallback)
+            continue
+
+        if not exe:
+            model, status = "-", f"missing_{prof.transport}"
+        else:
+            key = (exe, prof.discovery.args)
+            if key not in status_cache:
+                status_cache[key] = _probe_status_command(
+                    exe, prof.discovery.args, known_status_keys
+                )
+            reported, fallback = status_cache[key]
+            model, status = reported.get(prof.status_key, fallback)
         workers.append(
             {
                 "worker": name,
-                "transport": "pdx",
+                "backend": prof.backend_name or prof.transport,
+                "transport": prof.transport,
+                "discovery_mode": prof.discovery.mode,
                 "model": model,
                 "status": status,
-                "path": pdx or "",
+                "path": exe or "",
             }
         )
     return workers
@@ -1047,35 +1115,34 @@ def _extract_final_output(stdout_text: str) -> str:
     return text
 
 
-def _resolve_worker_executable(worker: str) -> tuple[list[str] | None, str | None]:
-    if worker not in AUTHORIZED_WORKERS:
-        return (
-            None,
-            f"unauthorized worker '{worker}' (allowed: {', '.join(AUTHORIZED_WORKERS)})",
-        )
-    binary = "paimodex" if worker == "paimodex" else "pdx"
-    exe = shutil.which(binary)
+def _resolve_worker_executable(
+    profile: agents.AgentProfile,
+) -> tuple[list[str] | None, str | None]:
+    exe = _find_executable(profile.executable)
     if not exe:
-        return None, f"{binary} not found on PATH"
+        return None, f"{profile.executable} not found on PATH"
     try:
         return _worker_launcher(exe), None
     except UnsupportedWorkerLauncher as exc:
         return None, str(exc)
 
 
-def _live_pdx_model(worker: str) -> str | None:
+def _live_status_model(profile: agents.AgentProfile) -> str | None:
+    if not profile.requires_live_model:
+        return None
+    rows = _discover_workers({profile.worker: profile})
     return next(
         (
             w["model"]
-            for w in _discover_workers()
-            if w["worker"] == worker and w["status"] == "live"
+            for w in rows
+            if w["worker"] == profile.worker and w["status"] == "live"
         ),
         None,
     )
 
 
 def _build_worker_cmd(
-    worker: str,
+    profile: agents.AgentProfile,
     prompt: str,
     model: str | None = None,
     *,
@@ -1083,38 +1150,41 @@ def _build_worker_cmd(
     run_dir: Path | None = None,
     estate_root: Path | None = None,
     worker_env: dict[str, str] | None = None,
+    bundle: agents.MaterializedBundle | None = None,
 ) -> tuple[list[str] | None, str | None, str | None]:
-    launcher, err = _resolve_worker_executable(worker)
+    launcher, err = _resolve_worker_executable(profile)
     if err is not None or launcher is None:
         return None, None, err
 
     effective_launch = launch
     if effective_launch is None:
-        live_model = None if worker == "paimodex" else _live_pdx_model(worker)
+        live_model = _live_status_model(profile)
         effective_launch, err = agents.resolve_launch(
             agents.ExecutionRequest(
-                worker=worker,
+                worker=profile.worker,
                 scope="ad-hoc",
                 prompt=prompt,
                 model=model,
             ),
-            profile=None,
+            profile=profile,
             live_model=live_model,
             requested_boundaries=(),
         )
         if err is not None or effective_launch is None:
             return None, None, err or "worker launch refused"
 
-    prefix = (
-        [*launcher, "codex", "exec"] if worker == "paimodex" else [*launcher, "exec"]
-    )
-    cmd = prefix + agents.build_codex_exec_args(
-        effective_launch,
-        prompt=prompt,
-        run_dir=run_dir,
-        estate_root=estate_root,
-        worker_env=worker_env,
-    )
+    cmd = [
+        *launcher,
+        *effective_launch.exec_args,
+        *agents.build_codex_exec_args(
+            effective_launch,
+            prompt=prompt,
+            run_dir=run_dir,
+            estate_root=estate_root,
+            worker_env=worker_env,
+            bundle=bundle,
+        ),
+    ]
     return cmd, effective_launch.model, None
 
 
@@ -1181,6 +1251,8 @@ def _worker_estate(
         "JJ_CONFIG",
         "SSL_CERT_FILE",
         "SSL_CERT_DIR",
+        "AUTOMATA_INSTANCE_ROOT",
+        "AUTOMATA_AGENTS_DIR",
         "HTTP_PROXY",
         "HTTPS_PROXY",
         "NO_PROXY",
@@ -1250,19 +1322,20 @@ def _run_supervised_delegation(
 
     try:
         cfg.require_worker(worker, grants=grants)
-    except protocol.BoundaryDenied as exc:
-        return refusal(exc.message)
+        profile = cfg.agent_profiles[worker]
+    except (protocol.ProtocolError, KeyError) as exc:
+        msg = (
+            exc.message
+            if isinstance(exc, protocol.ProtocolError)
+            else "unauthorized worker"
+        )
+        return refusal(msg)
 
-    try:
-        profile = agents.load_profile(cfg.config.agents_dir, worker)
-    except protocol.ProtocolError as exc:
-        return refusal(exc.message)
-
-    launcher, err = _resolve_worker_executable(worker)
+    launcher, err = _resolve_worker_executable(profile)
     if err is not None or launcher is None:
         return refusal(err or "worker command unavailable")
 
-    live_model = None if worker == "paimodex" else _live_pdx_model(worker)
+    live_model = _live_status_model(profile)
     request = agents.ExecutionRequest(
         worker=worker,
         scope=scope,
@@ -1297,14 +1370,22 @@ def _run_supervised_delegation(
     run_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
     run_identity = run_dir.lstat()
     root, worker_env, trace = _worker_estate(run_dir, env_grants=launch.grants)
+    bundle = agents.materialize_agent_bundle(launch, run_dir)
+    if (
+        bundle is not None
+        and bundle.codex_home_dir is not None
+        and launch.codex_home_env
+    ):
+        worker_env[launch.codex_home_env] = str(bundle.codex_home_dir)
     cmd, resolved_model, err = _build_worker_cmd(
-        worker,
+        profile,
         effective_prompt,
         model=launch.model,
         launch=launch,
         run_dir=run_dir,
         estate_root=root,
         worker_env=worker_env,
+        bundle=bundle,
     )
     if err is not None or cmd is None:
         return refusal(err or "worker command unavailable")
@@ -1316,10 +1397,15 @@ def _run_supervised_delegation(
     resolved_model, model_flags = _sanitize_text(resolved_model or "default")
 
     policy_meta: dict[str, Any] = {
+        "agent": worker,
+        "backend": launch.backend_name or launch.transport,
         "sandbox": launch.sandbox,
         "effort": launch.effort,
         "grants": sorted(launch.grants),
         "hermetic": launch.hermetic.as_dict(),
+        "skills": [s.name for s in launch.skills],
+        "context_files": [c.name for c in launch.context_files],
+        "agent_digest": launch.agent_digest or launch.profile_sha256,
     }
     if launch.profile_sha256 is not None:
         policy_meta["profile_sha256"] = launch.profile_sha256
@@ -2219,7 +2305,9 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     if cfg.config.agents_dir is not None and cfg.config.agents_dir.exists():
         try:
-            loaded_profiles = agents.load_profiles(cfg.config.agents_dir)
+            loaded_profiles = agents.load_profiles(
+                cfg.config.agents_dir, phi9t_skills_root=REPO_ROOT / "skills"
+            )
             add(
                 "agent_profiles",
                 True,
@@ -2247,30 +2335,6 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         )
     else:
         add("jj_host_config", False, f"missing {host_jj_config}")
-
-    paimodex_jj_config = (
-        Path.home()
-        / ".local"
-        / "share"
-        / "paimon-isolated"
-        / "home"
-        / ".config"
-        / "jj"
-        / "config.toml"
-    )
-    if not paimodex_jj_config.exists() and PAIMODEX_JJ_CONFIG.exists():
-        paimodex_jj_config = PAIMODEX_JJ_CONFIG
-    if paimodex_jj_config.exists():
-        target = (
-            os.readlink(paimodex_jj_config)
-            if paimodex_jj_config.is_symlink()
-            else str(paimodex_jj_config)
-        )
-        add("paimodex_jj_config", True, f"present -> {target}")
-    elif "paimon-isolated" in str(Path.home()):
-        add("paimodex_jj_config", True, "running inside paimon-isolated HOME")
-    else:
-        add("paimodex_jj_config", False, f"missing {paimodex_jj_config}")
 
     gh = shutil.which("gh")
     if gh:
@@ -2525,7 +2589,7 @@ def _verify_providers(
         result = protocol.verify_provider(
             provider,
             catalog=catalog,
-            host_workers=AUTHORIZED_WORKERS,
+            host_workers=cfg.known_workers,
             worker=cfg.worker,
         )
         checks = list(result.checks)
@@ -3002,21 +3066,127 @@ def _exec_one(
     }
 
 
-def cmd_workers(args: argparse.Namespace) -> int:
-    workers = _discover_workers()
+def cmd_agents(args: argparse.Namespace) -> int:
+    cfg = _load_runtime_config(args)
+    profiles = cfg.agent_profiles
+    live_rows = {row["worker"]: row for row in _discover_workers(profiles)}
+
+    def project(prof: agents.AgentProfile) -> dict[str, Any]:
+        live = live_rows.get(prof.worker, {})
+        return {
+            "name": prof.worker,
+            "focus": prof.focus,
+            "backend": prof.backend_name or prof.transport,
+            "provider_worker": prof.status_key,
+            "default_model": prof.default_model,
+            "allowed_models": list(prof.allowed_models),
+            "default_effort": prof.default_effort,
+            "default_sandbox": prof.default_sandbox,
+            "allowed_sandboxes": list(prof.allowed_sandboxes),
+            "boundaries": sorted(prof.boundaries),
+            "capabilities": list(prof.capabilities),
+            "repos": list(prof.repos),
+            "skills": [
+                {"name": s.name, "origin": s.origin, "sha256": s.sha256}
+                for s in prof.skills
+            ],
+            "context_files": [
+                {"name": c.name, "sha256": c.sha256} for c in prof.context_files
+            ],
+            "status": live.get("status", "unknown"),
+            "live_model": live.get("model", prof.default_model),
+            "agent_digest": prof.agent_digest or prof.profile_sha256,
+        }
+
+    if getattr(args, "agents_action", None) == "show":
+        name = protocol.validate_identifier(args.name, "agent.name")
+        if name not in profiles:
+            print(
+                json.dumps(
+                    {
+                        "schema": "automata.error/v1",
+                        "error": "unknown_agent",
+                        "message": f"unknown agent '{name}'",
+                    }
+                ),
+                file=sys.stderr,
+            )
+            return 2
+        item = project(profiles[name])
+        if args.json:
+            print(json.dumps({"schema": "automata.agent/v1", "agent": item}, indent=2))
+        else:
+            print(f"{item['name']} ({item['backend']}, status={item['status']})")
+            if item["focus"]:
+                print(f"  focus: {item['focus']}")
+            print(
+                f"  model: {item['default_model']}  sandbox: {item['default_sandbox']}"
+            )
+            print(f"  boundaries: {', '.join(item['boundaries'])}")
+            print(f"  skills: {', '.join(s['name'] for s in item['skills']) or 'none'}")
+            print(f"  digest: {item['agent_digest']}")
+        return 0
+
+    selected = []
+    for name in sorted(profiles):
+        prof = profiles[name]
+        if args.boundary and args.boundary not in prof.boundaries:
+            continue
+        if (
+            args.repo
+            and prof.repos
+            and "*" not in prof.repos
+            and args.repo not in prof.repos
+        ):
+            continue
+        if args.capability and args.capability not in prof.capabilities:
+            continue
+        selected.append(project(prof))
+
     if args.json:
         print(
-            json.dumps({"schema": "automata.workers/v1", "workers": workers}, indent=2)
+            json.dumps({"schema": "automata.agents/v1", "agents": selected}, indent=2)
         )
     else:
-        # workers/v1 uses "live" for a PATH match. No health probe ran.
-        for row in workers:
-            if row["transport"] == "paimodex" and row["path"]:
-                row["status"] = "installed"
         _print_table(
-            ["WORKER", "TRANSPORT", "MODEL", "STATUS"],
-            [[w["worker"], w["transport"], w["model"], w["status"]] for w in workers],
+            ["AGENT", "BACKEND", "MODEL", "SANDBOX", "STATUS", "SKILLS", "FOCUS"],
+            [
+                [
+                    a["name"],
+                    a["backend"],
+                    a["default_model"],
+                    a["default_sandbox"],
+                    a["status"],
+                    ",".join(s["name"] for s in a["skills"]) or "-",
+                    a["focus"][:60] or "-",
+                ]
+                for a in selected
+            ],
         )
+    return 0
+
+
+def cmd_workers(args: argparse.Namespace) -> int:
+    cfg = _load_runtime_config(args)
+    workers = _discover_workers(cfg.agent_profiles)
+    if args.json:
+        public = [
+            {k: v for k, v in row.items() if k != "discovery_mode"} for row in workers
+        ]
+        print(
+            json.dumps({"schema": "automata.workers/v1", "workers": public}, indent=2)
+        )
+    else:
+        # workers/v1 uses "live" for an executable PATH match. No health probe ran.
+        rows = []
+        for row in workers:
+            display_status = (
+                "installed"
+                if row.get("discovery_mode") == "executable" and row["status"] == "live"
+                else row["status"]
+            )
+            rows.append([row["worker"], row["transport"], row["model"], display_status])
+        _print_table(["WORKER", "TRANSPORT", "MODEL", "STATUS"], rows)
     return 0
 
 
@@ -3121,7 +3291,7 @@ def cmd_task(args: argparse.Namespace) -> int:
 
     try:
         data, code = tasks.command(
-            args, cfg.config.runs_dir, set(AUTHORIZED_WORKERS), launch
+            args, cfg.config.runs_dir, set(cfg.known_workers), launch
         )
     except (ValueError, protocol.ProtocolError) as exc:
         data, code = {"error": str(exc)}, 2
@@ -3319,8 +3489,7 @@ def _add_common_selection(p: argparse.ArgumentParser, with_via: bool = False) ->
     if with_via:
         p.add_argument(
             "--via",
-            choices=AUTHORIZED_WORKERS,
-            help="Delegate the restricted selection to an authorized worker",
+            help="Delegate the restricted selection to a configured authorized worker",
         )
     p.add_argument("--json", action="store_true", help="Emit JSON output")
 
@@ -3392,7 +3561,7 @@ def main() -> int:
     )
     p_doc.add_argument("--boundary", default="oss")
     _add_access(p_doc)
-    p_doc.add_argument("--via", choices=AUTHORIZED_WORKERS)
+    p_doc.add_argument("--via", help="Delegate checks to a configured worker")
     p_doc.add_argument("--json", action="store_true")
     p_doc.set_defaults(func=cmd_doctor)
 
@@ -3474,7 +3643,9 @@ def main() -> int:
         metavar="STORE",
         help="With --verify, write and read a disposable test object. The object remains in the store.",
     )
-    p_prov.add_argument("--via", choices=AUTHORIZED_WORKERS)
+    p_prov.add_argument(
+        "--via", help="Delegate provider inspection to a configured worker"
+    )
     p_prov.add_argument("--json", action="store_true")
     p_prov.set_defaults(func=cmd_providers)
 
@@ -3535,10 +3706,25 @@ def main() -> int:
     p_exec.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
     p_exec.set_defaults(func=_cmd_collection)
 
+    p_agt = sub.add_parser(
+        "agents",
+        help="Discover and inspect specialized Codex agents configured under agents/",
+    )
+    p_agt.add_argument("--repo", help="Filter agents matching a repository")
+    p_agt.add_argument("--boundary", help="Filter agents authorized for a boundary")
+    p_agt.add_argument("--capability", help="Filter agents declaring a capability tag")
+    p_agt.add_argument("--json", action="store_true")
+    agt_sub = p_agt.add_subparsers(dest="agents_action")
+    p_agt_show = agt_sub.add_parser("show", help="Inspect one configured agent")
+    p_agt_show.add_argument("name", help="Agent name")
+    p_agt_show.add_argument("--json", action="store_true")
+    p_agt_show.set_defaults(func=cmd_agents)
+    p_agt.set_defaults(func=cmd_agents)
+
     p_wrk = sub.add_parser(
         "workers",
-        help="List worker installations and transport status",
-        description="For paimodex, installed (live in workers/v1 JSON) means an executable was found on PATH. Check run receipts for execution outcomes.",
+        help="List configured agent profiles and transport status",
+        description="Agents are discovered from the instance agents/ directory. For executable-mode agents, installed (live in workers/v1 JSON) means an executable was found on PATH. Check run receipts for execution outcomes.",
     )
     p_wrk.add_argument("--json", action="store_true")
     p_wrk.set_defaults(func=cmd_workers)
@@ -3548,7 +3734,13 @@ def main() -> int:
         help="Dispatch a supervised, sanitized task to an authorized ByteDance worker",
     )
     _add_access(p_del)
-    p_del.add_argument("--worker", required=True, help="Authorized worker name")
+    p_del.add_argument(
+        "--agent",
+        "--worker",
+        dest="worker",
+        required=True,
+        help="Configured agent name under agents/",
+    )
     p_del.add_argument("--model", help="Optional model override")
     p_del.add_argument(
         "--effort",
