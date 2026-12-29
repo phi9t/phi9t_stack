@@ -558,7 +558,7 @@ fn verify_argv_does_not_inherit_automata_env() {
     let checker = tmp.path().join("check-env.sh");
     fs::write(
         &checker,
-        "#!/bin/sh\nfor k in AUTOMATA_INSTANCE_ROOT AUTOMATA_AGENTS_DIR AUTOMATA_TEMPORAL_BIN AUTOMATA_CONFIG AUTOMATA_MANIFEST; do\n  eval \"v=\\${$k-__UNSET__}\"\n  if [ \"$v\" != \"__UNSET__\" ]; then echo \"LEAK:$k=$v\"; exit 1; fi\ndone\necho ENV_CLEAN\n",
+        "#!/bin/sh\nfor k in AUTOMATA_INSTANCE_ROOT AUTOMATA_AGENTS_DIR AUTOMATA_TEMPORAL_BIN AUTOMATA_CONFIG AUTOMATA_MANIFEST AUTOMATA_REPOS_ROOT AUTOMATA_RUNS_DIR AUTOMATA_ALLOWED_BOUNDARIES; do\n  eval \"v=\\${$k-__UNSET__}\"\n  if [ \"$v\" != \"__UNSET__\" ]; then echo \"LEAK:$k=$v\"; exit 1; fi\ndone\necho ENV_CLEAN\n",
     )
     .unwrap();
     let mut perms = fs::metadata(&checker).unwrap().permissions();
@@ -583,6 +583,9 @@ fn verify_argv_does_not_inherit_automata_env() {
         .env("AUTOMATA_TEMPORAL_BIN", "/tmp/leaked-bin")
         .env("AUTOMATA_CONFIG", "/tmp/leaked-cfg")
         .env("AUTOMATA_MANIFEST", "/tmp/leaked-manifest")
+        .env("AUTOMATA_REPOS_ROOT", "/tmp/leaked-repos")
+        .env("AUTOMATA_RUNS_DIR", "/tmp/leaked-runs")
+        .env("AUTOMATA_ALLOWED_BOUNDARIES", "oss")
         .output()
         .unwrap();
     assert!(

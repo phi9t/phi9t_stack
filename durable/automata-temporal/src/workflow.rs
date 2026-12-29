@@ -288,12 +288,12 @@ impl AutomataActivities {
                 save_step(&self.state, &j).map_err(|e| permanent(e.to_string()))?;
                 let mut vcmd = Command::new(&spec.verify_argv[0]);
                 vcmd.args(&spec.verify_argv[1..])
-                    .current_dir(spec.workdir.as_deref().map(Path::new).unwrap_or(&self.state))
-                    .env_remove("AUTOMATA_INSTANCE_ROOT")
-                    .env_remove("AUTOMATA_AGENTS_DIR")
-                    .env_remove("AUTOMATA_TEMPORAL_BIN")
-                    .env_remove("AUTOMATA_CONFIG")
-                    .env_remove("AUTOMATA_MANIFEST");
+                    .current_dir(spec.workdir.as_deref().map(Path::new).unwrap_or(&self.state));
+                for (k, _) in std::env::vars_os() {
+                    if k.to_string_lossy().starts_with("AUTOMATA_") {
+                        vcmd.env_remove(&k);
+                    }
+                }
                 let verify_timeout = Duration::from_secs(spec.timeout_seconds.max(900));
                 let (vcode, vout, verr) = run_command_with_heartbeat(&ctx, vcmd, verify_timeout).await?;
                 j.verify_exit_code = vcode;
@@ -359,8 +359,16 @@ fn build_waves(steps: &[WorkflowStepRef]) -> Vec<Vec<WorkflowStepRef>> {
     waves
 }
 
+fn activity_timeout_secs(timeout_secs: u64) -> u64 {
+    let verify_budget = timeout_secs.max(900);
+    timeout_secs
+        .saturating_add(120)
+        .saturating_add(verify_budget)
+        .saturating_add(60)
+}
+
 fn activity_opts(timeout_secs: u64) -> ActivityOptions {
-    ActivityOptions::with_start_to_close_timeout(Duration::from_secs(timeout_secs.saturating_add(780)))
+    ActivityOptions::with_start_to_close_timeout(Duration::from_secs(activity_timeout_secs(timeout_secs)))
         .heartbeat_timeout(Duration::from_secs(30))
         .cancellation_type(ActivityCancellationType::TryCancel)
         .retry_policy(RetryPolicy::builder().initial_interval(Duration::from_secs(1)).maximum_interval(Duration::from_secs(10)).maximum_attempts(2).build())
@@ -438,4 +446,19 @@ pub async fn replay_history(bytes: &[u8]) -> Result<(), Error> {
     let replayer = WorkflowReplayer::new(WorkflowReplayerOptions::new().register_workflow::<AutomataMissionWorkflow>()?.build())?;
     replayer.replay_workflow(temporalio_client::WorkflowHistory::from_json(bytes)?).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activity_opts_exceeds_delegate_plus_verify_timeout() {
+        for t in [1u64, 30, 300, 900, 3600] {
+            let total = activity_timeout_secs(t);
+            let min_needed = t.saturating_add(120).saturating_add(t.max(900));
+            assert!(total > min_needed, "timeout_secs={t} too small: {total}");
+            let _ = activity_opts(t);
+        }
+    }
 }

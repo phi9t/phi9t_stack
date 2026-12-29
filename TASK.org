@@ -98,9 +98,14 @@
      behavior and its refusal case. Retain unique rationale and evidence
      without copying routine discussion into repository docs.
 
-** TODO STACK-004 Safe, JJ-only workflow lifecycle and GC correctness
+** DONE STACK-004 Safe, JJ-only workflow lifecycle and GC correctness
    Eliminate raw Git calls, unsafe GC pruning of fresh checkouts, spec-error
    worktree deletion, and runner env/output leakage in the durable workflow.
+
+   Evidence: f498ee6d13f7 (STACK-004.1/2), 05f6ef92f9e1 (STACK-004.3),
+   6aa5f20123a8 (spec DAG/size validation, gc cargo-target guard, prepare
+   validate-before-freeze), plus this commit (dynamic AUTOMATA_* stripping and
+   activity_opts timeout budget).
 
    Tasks:
    - STACK-004.1: Replace raw git clone --shared in prepare_workflow and raw
