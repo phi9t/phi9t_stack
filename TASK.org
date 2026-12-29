@@ -77,3 +77,74 @@
     Check actual worker availability and the last unresolved attempts.
     Select the least-used available worker suited to the next task. Record
     each task's owner when claimed and the evidence for each completed role.
+
+** TODO STACK-003 Converge independent checkouts and preserve instance history
+   Contributors can work offline, exchange reviewed changes and verify what
+   shipped without sharing a working tree or merging live task databases.
+
+   Acceptance:
+   - A and B edit independently. When A advances main, B's old approval
+     cannot authorize a rewritten candidate. Fresh checks permit the exact
+     revised commit; an unresolved conflict preserves both edits and does
+     not publish. A fresh C fetches the accepted revision, exercises both
+     behaviors and distinguishes local acceptance from publication.
+   - Restore a stopped instance into an empty, execution-disabled environment
+     using an independently held snapshot reference. Read an unpublished
+     note, a completed task and its matching evidence; start zero workers.
+     Refuse an incomplete generation even if every listed object is intact.
+     A peer's shared handoff must not include the unpublished note.
+   - Turn one procedural note into a tested program, model or agent skill.
+     Withhold the original note: a fresh agent must demonstrate the intended
+     behavior and its refusal case. Retain unique rationale and evidence
+     without copying routine discussion into repository docs.
+
+** TODO STACK-004 Safe, JJ-only workflow lifecycle and GC correctness
+   Eliminate raw Git calls, unsafe GC pruning of fresh checkouts, spec-error
+   worktree deletion, and runner env/output leakage in the durable workflow.
+
+   Tasks:
+   - STACK-004.1: Replace raw git clone --shared in prepare_workflow and raw
+     git remote get-url origin in _match_repo with pure jj commands (rebasing
+     candidate 5c87ecbd). Acceptance: zero raw git calls in process.py;
+     standalone checkout passes source-move readback controls.
+   - STACK-004.2: Require positive retirement evidence (.jj/automata-checkout.json
+     with state=landed) in gc_workspace before pruning any checkout, and
+     validate MissionSpec JSON schema before calling cleanup_on_failure in
+     run_workflow. Acceptance: fresh unmodified checkout at main is spared;
+     unmarked ad-hoc clone is spared; explicitly landed checkout is reaped;
+     dirty/locked checkouts and invalid-spec runs are preserved.
+   - STACK-004.3: Strip leaked AUTOMATA_* controller env vars when spawning
+     verify_argv and preserve tail diagnostics with bounded_head_tail in
+     durable/automata-temporal. Acceptance: Rust integration tests cover both
+     behaviors; self-hosting verify.sh runs without env -u.
+
+** TODO STACK-005 Decompose scripts/automata.py into thin CLI and automata_ops owners
+   Split the 4,868-line CLI entrypoint into cohesive modules under
+   scripts/automata_ops/ while keeping CLI behavior and JSON schemas unchanged.
+
+   Tasks:
+   - STACK-005.1: Extract cohort repo operations into automata_ops/cohort.py.
+   - STACK-005.2: Extract supervision, dispatch, and run ledger into
+     automata_ops/supervise.py.
+   - STACK-005.3: Extract health checks and canonical landing into
+     automata_ops/health.py and automata_ops/landing.py.
+   Acceptance: scripts/automata.py drops below 800 LOC; full verify.sh and
+   verify-worker-estates.sh pass with zero behavior regressions.
+
+** TODO STACK-006 Consolidate duplicate task and workspace subsystems
+   Reduce overlapping task engines and workspace builders to single owners.
+
+   Tasks:
+   - STACK-006.1: Audit live callers of legacy SQLite tasks.py and
+     task_contract.py (851 LOC); fence or remove dead paths cleanly.
+   - STACK-006.2: Unify workspace assembly (hydrate/profile/assemble) under
+     estate.py, rebase opt-in disk headroom (candidate 70112532), and add
+     atomic check-and-reserve admission for concurrent writers.
+   Acceptance: concurrent two-writer admission admits one and refuses the
+   second without staging; all estate, hydration, and assemble tests pass.
+
+** TODO STACK-007 Cut and qualify 0.1.0-rc.14 local release
+   Package verified main (6-noun CLI, STACK-004, and landed STACK-005/006
+   slices), confirm reproducible build-1 == build-2 tarball SHA, verify across
+   all four local agent roots, and record the release receipt on local main.
+   Remote publication remains a separate explicit decision.
