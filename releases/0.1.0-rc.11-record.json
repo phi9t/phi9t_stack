@@ -1,0 +1,65 @@
+{
+  "archive_qualification": "passed",
+  "archive_sha256": "7cc129c550b84bf33737ee0cda10aaddd1febd9f0b3efd5c1807e3ac7ed00606",
+  "assets": {
+    "RELEASE-NOTES.md": {
+      "bytes": 2253,
+      "sha256": "c15b1434734876984633efb9e4719222a35f635f563d1b99d07da8d232da4c37"
+    },
+    "SHA256SUMS": {
+      "bytes": 97,
+      "sha256": "515ab770eab7f1f072115e00527be0ca5dcb10c10faec9ad58992870b30b4eaa"
+    },
+    "phi9t_stack-0.1.0-rc.11.tar.gz": {
+      "bytes": 403892,
+      "sha256": "7cc129c550b84bf33737ee0cda10aaddd1febd9f0b3efd5c1807e3ac7ed00606"
+    },
+    "release.json": {
+      "bytes": 43464,
+      "sha256": "decbe05b53e74c4a20dccdac92e4f7bff4b8e4152a470d22b092d0c542153fae"
+    }
+  },
+  "durable_engine": {
+    "binary": "/Users/bytedance/automata/tools/bin/automata-temporal",
+    "crate": "durable/automata-temporal",
+    "engine": "tokeira-sqlite",
+    "rust_tests": "6 passed (DAG+replay, SIGKILL recovery, uncertain dispatch block+resume, lost output reconciliation, verified commit binding, parallel batch+replay)"
+  },
+  "limits": [
+    "Prerelease. Local reproducible build, verify, qualify, unpack, and full-profile local install/verify completed.",
+    "Single-owner macOS ARM64 SQLite durable engine; no distributed failover."
+  ],
+  "local_install_targets": {
+    "/Users/bytedance/.agents": {
+      "backup": "61d55b48927444c087d3c9a7d646c617",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.claude": {
+      "backup": "0136bedbeb294682b86b3e57099fd8bc",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.gemini": {
+      "backup": "074a698eb1064baea3fdb529d3097dd7",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.local/share/paimon-isolated/home/.agents": {
+      "backup": "b1dc48fff9e54be4b20cbd5df382be07",
+      "profile": "full",
+      "verified": true
+    }
+  },
+  "prerelease": true,
+  "reproducible_builds": 2,
+  "source_commit": "59ec35f8ae9c2fd4080215535147fd6459c82ab9",
+  "source_gate": {
+    "status": "passed",
+    "tests": 332,
+    "vignette_worker_estates": "passed (5 entities, 7 model tests)"
+  },
+  "source_tree": "a9f1dd757038ed74f85a607edee27e7420d38544",
+  "tag": "v0.1.0-rc.11",
+  "version": "0.1.0-rc.11"
+}
