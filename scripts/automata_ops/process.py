@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -82,6 +83,26 @@ def _atomic_json(path: Path, data: object, mode: int = 0o600) -> None:
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _publish_new_json(path: Path, data: object, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".tmp-{uuid.uuid4().hex}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.link(tmp, path)
+        except FileExistsError as exc:
+            raise protocol.ConformanceError(
+                "spec", "mission spec appeared during prepare; inspect and retry"
+            ) from exc
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -402,34 +423,32 @@ def _catalog_spec(
     }
 
 
-def _clone_colocated(jj_bin: str, canonical: Path, workdir: Path, branch: str) -> None:
-    # Prefer shared-object clone (~2.6x faster, shares .git/objects), fall back to full jj clone.
-    g1 = _run(
-        ["git", "clone", "--shared", "--no-checkout", str(canonical), str(workdir)]
-    )
-    if g1.returncode == 0:
-        if (
-            _run(["git", "-C", str(workdir), "checkout", "-q", branch]).returncode == 0
-            and _run(
-                [jj_bin, "--no-pager", "git", "init", "--colocate", str(workdir)]
-            ).returncode
-            == 0
-        ):
-            return
-        shutil.rmtree(workdir, ignore_errors=True)
-    if (
-        _jj(
-            jj_bin,
-            canonical,
-            "git",
-            "clone",
-            "--colocate",
-            str(canonical),
-            str(workdir),
-        ).returncode
-        != 0
-    ):
-        raise RuntimeError(f"jj git clone failed for {workdir}")
+def _clone_colocated(
+    jj_bin: str, canonical: Path, workdir: Path, branch: str, base: str
+) -> None:
+    workdir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=workdir.parent) as tmp:
+        staged = Path(tmp) / "checkout"
+        clone = _run(
+            [
+                jj_bin,
+                "--no-pager",
+                "git",
+                "clone",
+                "--colocate",
+                "--branch",
+                branch,
+                str(canonical),
+                str(staged),
+            ]
+        )
+        if clone.returncode != 0:
+            raise RuntimeError(f"jj git clone failed for {workdir}")
+        if _jj_rev(jj_bin, staged, "@-") != base:
+            raise protocol.ConformanceError(
+                "repo", "prepared checkout differs from pinned base"
+            )
+        staged.rename(workdir)
 
 
 def prepare_workflow(
@@ -448,7 +467,7 @@ def prepare_workflow(
     worktree_name: str | None = None,
     description: str | None = None,
 ) -> dict[str, Any]:
-    """Prepare an isolated colocated worktree (shared objects + shared .venv) and commit-bound spec."""
+    """Prepare an isolated colocated checkout (shared .venv) and commit-bound spec."""
     if not _SAFE_ID.fullmatch(mission_id):
         raise protocol.SchemaError("id", "invalid mission_id")
     if bool(template_path) == bool(catalog_path):
@@ -472,8 +491,40 @@ def prepare_workflow(
     workdir = work_dir.resolve() / wt_name
     if workdir.is_symlink():
         raise protocol.ContainmentError("worktree", "worktree path is a symlink")
+    if catalog_path is not None:
+        raw = _catalog_spec(catalog_path, task_id or mission_id, workdir, canonical)
+    else:
+        assert template_path is not None
+        raw = _subst(
+            json.loads(template_path.read_text(encoding="utf-8")), str(workdir)
+        )
+    if not isinstance(raw, dict):
+        raise protocol.SchemaError("spec", "expected JSON object template")
+    raw.update(
+        {
+            "schema": "automata.durable/v1",
+            "mission_id": mission_id,
+            "automata_bin": str(automata_bin),
+            "repo": repo,
+            "base_commit": base_commit,
+        }
+    )
+    for step in raw.get("steps", []):
+        if isinstance(step, dict) and not step.get("workdir"):
+            step["workdir"] = str(workdir)
+    spec_path = runs_dir / "durable" / f"{mission_id}-spec.json"
+    if spec_path.is_symlink():
+        raise protocol.ContainmentError("spec", "mission spec is a symlink")
+    frozen = spec_path.exists()
+    if frozen:
+        stored = json.loads(spec_path.read_text(encoding="utf-8"))
+        if json.dumps(stored, sort_keys=True) != json.dumps(raw, sort_keys=True):
+            raise protocol.ConformanceError(
+                "spec", "mission already has a different prepared spec"
+            )
+
     if not workdir.exists():
-        _clone_colocated(jj_bin, canonical, workdir, branch)
+        _clone_colocated(jj_bin, canonical, workdir, branch, base_commit)
         if (
             not (canonical / ".venv").is_dir()
             and (workdir / "pyproject.toml").is_file()
@@ -501,30 +552,41 @@ def prepare_workflow(
         raise protocol.ConformanceError(
             "worktree", f"existing path is not a jj checkout: {workdir}"
         )
-
-    if catalog_path is not None:
-        raw = _catalog_spec(catalog_path, task_id or mission_id, workdir, canonical)
     else:
-        assert template_path is not None
-        raw = _subst(
-            json.loads(template_path.read_text(encoding="utf-8")), str(workdir)
+        contains = _jj(
+            jj_bin,
+            workdir,
+            "--ignore-working-copy",
+            "log",
+            "--no-graph",
+            "-r",
+            f"{base_commit} & ::@",
+            "-T",
+            "commit_id",
         )
-    if not isinstance(raw, dict):
-        raise protocol.SchemaError("spec", "expected JSON object template")
-    raw.update(
+        if contains.returncode != 0 or contains.stdout.strip() != base_commit:
+            raise protocol.ConformanceError(
+                "worktree", "existing checkout does not contain the pinned base"
+            )
+
+    checkout_meta = workdir / ".jj" / "automata-checkout.json"
+    if checkout_meta.is_symlink():
+        raise protocol.ContainmentError("worktree", "checkout marker is a symlink")
+    _atomic_json(
+        checkout_meta,
         {
-            "schema": "automata.durable/v1",
-            "mission_id": mission_id,
-            "automata_bin": str(automata_bin),
+            "schema": "automata.checkout/v1",
             "repo": repo,
+            "branch": branch,
+            "mission_id": mission_id,
             "base_commit": base_commit,
-        }
+            "state": "active",
+        },
+        mode=0o600,
     )
-    for step in raw.get("steps", []):
-        if isinstance(step, dict) and not step.get("workdir"):
-            step["workdir"] = str(workdir)
-    spec_path = runs_dir / "durable" / f"{mission_id}-spec.json"
-    _atomic_json(spec_path, raw)
+
+    if not frozen:
+        _publish_new_json(spec_path, raw)
     shared = str(canonical / ".venv") if (canonical / ".venv").is_dir() else None
     return {
         "schema": "automata.workflow.prepare/v1",
@@ -601,6 +663,138 @@ def _fail_clean(
     }
 
 
+_MISSION_SPEC_KEYS = frozenset(
+    {
+        "schema",
+        "mission_id",
+        "automata_bin",
+        "repo",
+        "base_commit",
+        "wait_on_block",
+        "steps",
+    }
+)
+_STEP_SPEC_KEYS = frozenset(
+    {
+        "id",
+        "agent",
+        "depends",
+        "workdir",
+        "sandbox",
+        "model",
+        "effort",
+        "grants",
+        "timeout_seconds",
+        "prompt",
+        "verify_argv",
+    }
+)
+
+
+def _validate_mission_spec(doc: object) -> dict[str, Any]:
+    if not isinstance(doc, dict) or not all(isinstance(key, str) for key in doc):
+        raise protocol.SchemaError("spec", "mission spec must be a JSON object")
+    unknown = set(doc) - _MISSION_SPEC_KEYS
+    if unknown:
+        raise protocol.SchemaError(
+            "spec", f"unknown mission spec keys: {', '.join(sorted(unknown))}"
+        )
+    if doc.get("schema") != "automata.durable/v1":
+        raise protocol.SchemaError("schema", "expected schema automata.durable/v1")
+    mid = doc.get("mission_id")
+    if not isinstance(mid, str) or not _SAFE_ID.fullmatch(mid):
+        raise protocol.SchemaError("mission_id", "invalid mission_id")
+    abin = doc.get("automata_bin")
+    if not isinstance(abin, str) or not Path(abin).is_absolute():
+        raise protocol.SchemaError("automata_bin", "automata_bin must be absolute")
+    repo = doc.get("repo")
+    if repo is not None and (not isinstance(repo, str) or not _SAFE_ID.fullmatch(repo)):
+        raise protocol.SchemaError("repo", "invalid repo name")
+    base_commit = doc.get("base_commit")
+    if base_commit is not None and (
+        not isinstance(base_commit, str) or not _HEX40.fullmatch(base_commit)
+    ):
+        raise protocol.SchemaError(
+            "base_commit", "base_commit must be 40-char lowercase hex"
+        )
+    if "wait_on_block" in doc and not isinstance(doc["wait_on_block"], bool):
+        raise protocol.SchemaError("wait_on_block", "wait_on_block must be a boolean")
+    steps = doc.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise protocol.SchemaError("steps", "mission must contain at least one step")
+    seen_ids: set[str] = set()
+    for step in steps:
+        if not isinstance(step, dict) or not all(isinstance(key, str) for key in step):
+            raise protocol.SchemaError("steps", "each step must be a JSON object")
+        unknown_step = set(step) - _STEP_SPEC_KEYS
+        if unknown_step:
+            raise protocol.SchemaError(
+                "steps", f"unknown step keys: {', '.join(sorted(unknown_step))}"
+            )
+        sid = step.get("id")
+        if not isinstance(sid, str) or not _SAFE_ID.fullmatch(sid) or sid in seen_ids:
+            raise protocol.SchemaError("steps", f"invalid or duplicate step id: {sid}")
+        seen_ids.add(sid)
+        agent = step.get("agent")
+        if not isinstance(agent, str) or not _SAFE_ID.fullmatch(agent):
+            raise protocol.SchemaError("steps", f"step {sid} has invalid agent id")
+        prompt = step.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt:
+            raise protocol.SchemaError("steps", f"step {sid} needs nonempty prompt")
+        if "depends" in step:
+            deps = step["depends"]
+            if not isinstance(deps, list) or not all(
+                isinstance(dep, str) for dep in deps
+            ):
+                raise protocol.SchemaError(
+                    "steps", f"step {sid} depends must be a list of strings"
+                )
+        if "workdir" in step and step["workdir"] is not None:
+            step_wd = step["workdir"]
+            if not isinstance(step_wd, str) or not Path(step_wd).is_absolute():
+                raise protocol.SchemaError(
+                    "steps", f"step {sid} workdir must be absolute"
+                )
+        if "sandbox" in step and step["sandbox"] is not None:
+            if step["sandbox"] not in {"read-only", "workspace-write"}:
+                raise protocol.SchemaError("steps", f"step {sid} invalid sandbox")
+        for opt_str in ("model", "effort"):
+            if (
+                opt_str in step
+                and step[opt_str] is not None
+                and not isinstance(step[opt_str], str)
+            ):
+                raise protocol.SchemaError(
+                    "steps", f"step {sid} {opt_str} must be a string"
+                )
+        if "grants" in step:
+            grants = step["grants"]
+            if not isinstance(grants, list) or any(
+                not isinstance(grant, str) or grant not in {"ssh", "kerberos", "proxy"}
+                for grant in grants
+            ):
+                raise protocol.SchemaError("steps", f"step {sid} invalid grants")
+        if "timeout_seconds" in step:
+            timeout_val = step["timeout_seconds"]
+            if (
+                isinstance(timeout_val, bool)
+                or not isinstance(timeout_val, int)
+                or not (1 <= timeout_val <= 3600)
+            ):
+                raise protocol.SchemaError(
+                    "steps", f"step {sid} timeout_seconds out of range"
+                )
+        if "verify_argv" in step:
+            verify_argv = step["verify_argv"]
+            if (
+                not isinstance(verify_argv, list)
+                or any(not isinstance(arg, str) or "\x00" in arg for arg in verify_argv)
+                or (verify_argv and not Path(verify_argv[0]).is_absolute())
+            ):
+                raise protocol.SchemaError("steps", f"step {sid} invalid verify_argv")
+    return doc
+
+
 def run_workflow(
     *,
     jj_bin: str = "jj",
@@ -615,7 +809,11 @@ def run_workflow(
     auto_promote: bool = False,
     promote_fn: Callable[[str], tuple[int, dict[str, Any]]] | None = None,
 ) -> tuple[int, dict[str, Any]]:
-    doc = json.loads(spec_path.read_text(encoding="utf-8"))
+    try:
+        raw_doc = json.loads(spec_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise protocol.SchemaError("spec", "invalid JSON mission spec") from exc
+    doc = _validate_mission_spec(raw_doc)
     mid = doc["mission_id"]
     wd = next(
         (
@@ -780,6 +978,26 @@ def promote_workflow(
     finally:
         _jj(jj_bin, wt, "bookmark", "delete", bm)
         _jj(jj_bin, canonical, "bookmark", "delete", bm)
+    checkout_meta = wt / ".jj" / "automata-checkout.json"
+    if checkout_meta.is_symlink():
+        raise protocol.ContainmentError("worktree", "checkout marker is a symlink")
+    meta: dict[str, Any] = {
+        "schema": "automata.checkout/v1",
+        "repo": repo,
+        "branch": branch,
+        "mission_id": mission_id,
+    }
+    if checkout_meta.is_file():
+        try:
+            existing = json.loads(checkout_meta.read_text(encoding="utf-8"))
+            if isinstance(existing, dict):
+                meta.update(existing)
+        except (OSError, json.JSONDecodeError):
+            pass
+    meta["schema"] = "automata.checkout/v1"
+    meta["state"] = "landed"
+    meta["landed_commit"] = rev
+    _atomic_json(checkout_meta, meta, mode=0o600)
     retired = (
         retire_worktree(
             jj_bin=jj_bin,
@@ -853,20 +1071,42 @@ def retire_worktree(
 
 
 def _match_repo(
-    wt: Path, repos_root: Path, repos: list[dict[str, Any]]
+    jj_bin: str, wt: Path, repos_root: Path, repos: list[dict[str, Any]]
 ) -> dict[str, Any] | None:
-    if not (wt / ".git").exists():
+    if not (wt / ".jj").is_dir():
         return None
-    p = _run(["git", "-C", str(wt), "remote", "get-url", "origin"], timeout=15)
-    if p.returncode != 0:
+    proc = _jj(jj_bin, wt, "git", "remote", "list", timeout=15)
+    if proc.returncode != 0:
         return None
-    origin, by_name = p.stdout.strip().rstrip("/"), {e["name"]: e for e in repos}
-    op = Path(origin)
-    if op.is_absolute():
-        res = op.resolve() if op.exists() else op
+    origin = None
+    for line in proc.stdout.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0] == "origin":
+            origin = parts[1].strip().rstrip("/")
+            break
+    if not origin:
+        return None
+    by_name = {entry["name"]: entry for entry in repos}
+    origin_path = Path(origin)
+    if origin_path.is_absolute():
+        res = origin_path.resolve() if origin_path.exists() else origin_path
         if res.parent == repos_root.resolve() and res.name in by_name:
             return by_name[res.name]
     return by_name.get(origin.rsplit("/", 1)[-1].removesuffix(".git"))
+
+
+def _checkout_state(wt: Path) -> str | None:
+    marker = wt / ".jj" / "automata-checkout.json"
+    if marker.is_symlink() or not marker.is_file():
+        return None
+    try:
+        doc = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(doc, dict) or doc.get("schema") != "automata.checkout/v1":
+        return None
+    state = doc.get("state")
+    return state if isinstance(state, str) else None
 
 
 def gc_workspace(
@@ -883,44 +1123,53 @@ def gc_workspace(
     wroot, rroot = work_dir.resolve(strict=True), repos_root.resolve(strict=True)
     landed_wts, skipped, temp_hists, targets = [], [], [], []
     estate_files = 0
-    for c in sorted(wroot.iterdir()):
+    for candidate in sorted(wroot.iterdir()):
         if (
-            c.is_symlink()
-            or not c.is_dir()
-            or c.name == "integration"
-            or c.name.endswith(".worktrees")
+            candidate.is_symlink()
+            or not candidate.is_dir()
+            or candidate.name == "integration"
+            or candidate.name.endswith(".worktrees")
         ):
             continue
-        if build_targets and c.name.endswith("-cargo-target"):
+        if build_targets and candidate.name.endswith("-cargo-target"):
             if (
                 _run(["pgrep", "-x", "cargo"]).returncode != 0
                 and _run(["pgrep", "-x", "rustc"]).returncode != 0
             ):
-                targets.append(str(c))
+                targets.append(str(candidate))
                 if apply:
-                    shutil.rmtree(c)
+                    shutil.rmtree(candidate)
             continue
-        if not (c / ".jj").is_dir():
+        if not (candidate / ".jj").is_dir():
             continue
-        if (c / ".jj" / "automata-land.lock").exists():
-            skipped.append({"path": str(c), "reason": "land-lock"})
+        if (candidate / ".jj" / "automata-land.lock").exists():
+            skipped.append({"path": str(candidate), "reason": "land-lock"})
             continue
-        entry = _match_repo(c, rroot, repos)
+        state = _checkout_state(candidate)
+        if state == "active":
+            skipped.append({"path": str(candidate), "reason": "active-checkout"})
+            continue
+        if state != "landed":
+            skipped.append({"path": str(candidate), "reason": "no-retirement-evidence"})
+            continue
+        entry = _match_repo(jj_bin, candidate, rroot, repos)
         if entry is None or not (rroot / entry["name"] / ".jj").is_dir():
             continue
         canon, br = rroot / entry["name"], entry.get("default_bookmark", "main")
         mrev, trev = (
             _jj_rev(jj_bin, canon, br),
-            _jj_rev(jj_bin, c, "@-" if _jj_empty(jj_bin, c, "@") else "@"),
+            _jj_rev(
+                jj_bin, candidate, "@-" if _jj_empty(jj_bin, candidate, "@") else "@"
+            ),
         )
         if mrev and trev and _is_ancestor(jj_bin, canon, trev, mrev):
-            landed_wts.append(str(c))
+            landed_wts.append(str(candidate))
             if apply:
-                _rm_ephemeral(wroot, rroot, c)
+                _rm_ephemeral(wroot, rroot, candidate)
         else:
             skipped.append(
                 {
-                    "path": str(c),
+                    "path": str(candidate),
                     "reason": f"unlanded:{entry['name']}:{(trev or '?')[:12]}",
                 }
             )

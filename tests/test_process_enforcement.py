@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import stat
@@ -9,11 +10,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 
 CLI = Path(__file__).resolve().parents[1] / "scripts" / "automata.py"
 sys.path.insert(0, str(CLI.parent))
-from automata_ops import acceptance  # noqa: E402
+from automata_ops import acceptance, process, protocol  # noqa: E402
 
 JJ_BIN = (
     str(Path.home() / ".local" / "bin" / "jj")
@@ -32,7 +34,7 @@ def _jj(repo: Path, *args: str) -> str:
     return res.stdout.strip()
 
 
-def _write_stub_temporal(path: Path, inspect_doc: dict[str, object]) -> None:
+def _write_stub_temporal(path: Path, inspect_doc: Mapping[str, object]) -> None:
     payload = json.dumps(inspect_doc)
     path.write_text(
         "#!/usr/bin/env python3\n"
@@ -445,9 +447,17 @@ class ProcessEnforcementTests(unittest.TestCase):
                     {
                         "schema": "automata.durable/v1",
                         "mission_id": "m-fail",
+                        "automata_bin": str(CLI),
                         "repo": "demo",
                         "base_commit": base_rev,
-                        "steps": [{"id": "author", "workdir": str(wt_fail)}],
+                        "steps": [
+                            {
+                                "id": "author",
+                                "agent": "mod",
+                                "workdir": str(wt_fail),
+                                "prompt": "implement change",
+                            }
+                        ],
                     }
                 ),
                 encoding="utf-8",
@@ -491,9 +501,17 @@ class ProcessEnforcementTests(unittest.TestCase):
                     {
                         "schema": "automata.durable/v1",
                         "mission_id": "m-keep",
+                        "automata_bin": str(CLI),
                         "repo": "demo",
                         "base_commit": base_rev,
-                        "steps": [{"id": "author", "workdir": str(wt_keep)}],
+                        "steps": [
+                            {
+                                "id": "author",
+                                "agent": "mod",
+                                "workdir": str(wt_keep),
+                                "prompt": "implement change",
+                            }
+                        ],
                     }
                 ),
                 encoding="utf-8",
@@ -566,9 +584,17 @@ class ProcessEnforcementTests(unittest.TestCase):
                     {
                         "schema": "automata.durable/v1",
                         "mission_id": "m-ok",
+                        "automata_bin": str(CLI),
                         "repo": "demo",
                         "base_commit": base_rev,
-                        "steps": [{"id": "author", "workdir": str(wt_ok)}],
+                        "steps": [
+                            {
+                                "id": "author",
+                                "agent": "mod",
+                                "workdir": str(wt_ok),
+                                "prompt": "implement change",
+                            }
+                        ],
                     }
                 ),
                 encoding="utf-8",
@@ -610,9 +636,23 @@ class ProcessEnforcementTests(unittest.TestCase):
             self.assertTrue(json.loads(r_ok.stdout)["promoted"]["landed"])
             self.assertEqual(list(durable.glob("*-history.json")), [])
 
-            # workflow gc removes landed worktree + stray history JSON while sparing unlanded worktree.
+            # workflow gc removes explicitly landed worktree + stray history JSON while sparing unlanded worktree.
             wt_landed = work / "landed-wt"
             _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_landed))
+            (wt_landed / ".jj" / "automata-checkout.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "automata.checkout/v1",
+                        "repo": "demo",
+                        "branch": "main",
+                        "mission_id": "m-landed",
+                        "base_commit": base_rev,
+                        "state": "landed",
+                        "landed_commit": base_rev,
+                    }
+                ),
+                encoding="utf-8",
+            )
             wt_unlanded = work / "unlanded-wt"
             _jj(
                 canonical,
@@ -667,6 +707,384 @@ class ProcessEnforcementTests(unittest.TestCase):
             self.assertFalse(report["ok"])
             checks = {c["check"]: c["ok"] for c in report["checks"]}
             self.assertFalse(checks["canonical_repos_clean"])
+
+    def test_standalone_checkout_survives_moving_source_repo_and_zero_raw_git_calls(
+        self,
+    ) -> None:
+        process_src = (
+            Path(__file__).resolve().parents[1]
+            / "scripts"
+            / "automata_ops"
+            / "process.py"
+        )
+        tree = ast.parse(process_src.read_text(encoding="utf-8"))
+        raw_git_calls: list[int] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and node.args:
+                first_arg = node.args[0]
+                if isinstance(first_arg, ast.List) and first_arg.elts:
+                    head = first_arg.elts[0]
+                    if isinstance(head, ast.Constant) and head.value == "git":
+                        raw_git_calls.append(node.lineno)
+        self.assertEqual(raw_git_calls, [], f"raw git calls at lines {raw_git_calls}")
+
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, cfg, manifest, canonical = self._setup_instance(base)
+            base_rev = _jj(
+                canonical, "log", "--no-graph", "-r", "main", "-T", "commit_id"
+            )
+            tpl = instance / "tpl.json"
+            tpl.write_text(
+                json.dumps(
+                    {
+                        "steps": [
+                            {
+                                "id": "author",
+                                "agent": "mod",
+                                "prompt": "edit in ${WORKDIR}",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            prep = self._run_cli(
+                cfg,
+                manifest,
+                [
+                    "workflow",
+                    "prepare",
+                    "--repo",
+                    "demo",
+                    "--id",
+                    "m-standalone",
+                    "--spec",
+                    str(tpl),
+                    "--json",
+                ],
+            )
+            self.assertEqual(prep.returncode, 0, prep.stderr)
+            wt = Path(json.loads(prep.stdout)["workdir"])
+            marker = wt / ".jj" / "automata-checkout.json"
+            self.assertTrue(marker.is_file())
+            self.assertEqual(stat.S_IMODE(marker.stat().st_mode), 0o600)
+            self.assertEqual(
+                json.loads(marker.read_text(encoding="utf-8")),
+                {
+                    "schema": "automata.checkout/v1",
+                    "repo": "demo",
+                    "branch": "main",
+                    "mission_id": "m-standalone",
+                    "base_commit": base_rev,
+                    "state": "active",
+                },
+            )
+            moved = canonical.parent / "demo-moved"
+            canonical.rename(moved)
+            self.assertEqual(
+                _jj(wt, "log", "--no-graph", "-r", "@-", "-T", "commit_id"),
+                base_rev,
+            )
+            self.assertEqual((wt / "a.txt").read_text(encoding="utf-8"), "base\n")
+
+    def test_gc_retirement_evidence_active_unmarked_landed_dirty_locked(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, cfg, manifest, canonical = self._setup_instance(base)
+            runs = instance / "runs"
+            work = instance / "work"
+            base_rev = _jj(
+                canonical, "log", "--no-graph", "-r", "main", "-T", "commit_id"
+            )
+            tpl = instance / "tpl.json"
+            tpl.write_text(
+                json.dumps(
+                    {
+                        "steps": [
+                            {
+                                "id": "author",
+                                "agent": "mod",
+                                "prompt": "edit in ${WORKDIR}",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # 1. Fresh active checkout created by prepare_workflow must be spared.
+            prep_active = self._run_cli(
+                cfg,
+                manifest,
+                [
+                    "workflow",
+                    "prepare",
+                    "--repo",
+                    "demo",
+                    "--id",
+                    "m-active",
+                    "--spec",
+                    str(tpl),
+                    "--json",
+                ],
+            )
+            self.assertEqual(prep_active.returncode, 0, prep_active.stderr)
+            wt_active = Path(json.loads(prep_active.stdout)["workdir"])
+
+            # 2. Unmarked ad-hoc clone must be spared with no-retirement-evidence.
+            wt_adhoc = work / "adhoc-wt"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_adhoc))
+
+            # 3. Explicitly landed checkout (promoted without --retire) must be reaped.
+            prep_land = self._run_cli(
+                cfg,
+                manifest,
+                [
+                    "workflow",
+                    "prepare",
+                    "--repo",
+                    "demo",
+                    "--id",
+                    "m-land",
+                    "--spec",
+                    str(tpl),
+                    "--json",
+                ],
+            )
+            self.assertEqual(prep_land.returncode, 0, prep_land.stderr)
+            pdoc = json.loads(prep_land.stdout)
+            wt_land = Path(pdoc["workdir"])
+            (wt_land / "a.txt").write_text("landed\n", encoding="utf-8")
+            _jj(wt_land, "describe", "-m", "landed change")
+            cand_rev = _jj(wt_land, "log", "--no-graph", "-r", "@", "-T", "commit_id")
+            rid = "20261229T000003Z-mod-123456"
+            self._write_receipt(runs, rid, "durable-m-land-author-a1", "mod", "d" * 64)
+            state_dir = Path(pdoc["state_dir"])
+            state_dir.mkdir(parents=True, mode=0o700)
+            _write_stub_temporal(
+                instance / "tools" / "bin" / "automata-temporal",
+                {
+                    "mission_id": "m-land",
+                    "sha256": "a" * 64,
+                    "repo": "demo",
+                    "base_commit": base_rev,
+                    "spec_steps": [
+                        {
+                            "id": "author",
+                            "agent": "mod",
+                            "sandbox": "workspace-write",
+                            "workdir": str(wt_land),
+                            "has_verifier": True,
+                        }
+                    ],
+                    "steps": [
+                        {
+                            "step_id": "author",
+                            "agent": "mod",
+                            "state": "accepted",
+                            "attempt": 1,
+                            "scope": "durable-m-land-author-a1",
+                            "automata_run_id": rid,
+                            "agent_digest": "d" * 64,
+                            "verify_passed": True,
+                            "verified_conflicts": False,
+                            "verified_commit_id": cand_rev,
+                        }
+                    ],
+                },
+            )
+            prom = self._run_cli(
+                cfg,
+                manifest,
+                [
+                    "workflow",
+                    "promote",
+                    "--repo",
+                    "demo",
+                    "--state",
+                    str(state_dir),
+                    "--mission",
+                    "m-land",
+                    "--no-retire",
+                    "--json",
+                ],
+            )
+            self.assertEqual(prom.returncode, 0, prom.stderr)
+            land_marker = json.loads(
+                (wt_land / ".jj" / "automata-checkout.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(land_marker["state"], "landed")
+            self.assertEqual(land_marker["landed_commit"], cand_rev)
+
+            # 4. Dirty checkout (even with landed marker) must be spared.
+            wt_dirty = work / "dirty-wt"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_dirty))
+            (wt_dirty / "a.txt").write_text("dirty-unlanded\n", encoding="utf-8")
+            (wt_dirty / ".jj" / "automata-checkout.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "automata.checkout/v1",
+                        "repo": "demo",
+                        "branch": "main",
+                        "mission_id": "m-dirty",
+                        "base_commit": base_rev,
+                        "state": "landed",
+                        "landed_commit": cand_rev,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # 5. Locked checkout (even with landed marker) must be spared.
+            wt_locked = work / "locked-wt"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_locked))
+            (wt_locked / ".jj" / "automata-checkout.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "automata.checkout/v1",
+                        "repo": "demo",
+                        "branch": "main",
+                        "mission_id": "m-locked",
+                        "base_commit": base_rev,
+                        "state": "landed",
+                        "landed_commit": cand_rev,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (wt_locked / ".jj" / "automata-land.lock").write_text("", encoding="utf-8")
+
+            gc_res = self._run_cli(
+                cfg, manifest, ["workflow", "gc", "--apply", "--json"]
+            )
+            self.assertEqual(gc_res.returncode, 0, gc_res.stderr)
+            gdoc = json.loads(gc_res.stdout)
+            self.assertEqual(gdoc["landed_worktrees"], [str(wt_land)])
+            self.assertFalse(wt_land.exists())
+
+            reasons = {
+                item["path"]: item["reason"] for item in gdoc["skipped_unlanded"]
+            }
+            self.assertEqual(reasons[str(wt_active)], "active-checkout")
+            self.assertEqual(reasons[str(wt_adhoc)], "no-retirement-evidence")
+            self.assertTrue(reasons[str(wt_dirty)].startswith("unlanded:demo:"))
+            self.assertEqual(reasons[str(wt_locked)], "land-lock")
+            for spared in (wt_active, wt_adhoc, wt_dirty, wt_locked):
+                self.assertTrue(spared.exists())
+
+    def test_invalid_spec_raises_schema_error_and_preserves_dirty_worktree(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, cfg, manifest, canonical = self._setup_instance(base)
+            runs = instance / "runs"
+            work = instance / "work"
+            durable = runs / "durable"
+            durable.mkdir(parents=True)
+            base_rev = _jj(
+                canonical, "log", "--no-graph", "-r", "main", "-T", "commit_id"
+            )
+
+            sentinel = instance / "temporal-was-called"
+            temporal = instance / "tools" / "bin" / "automata-temporal"
+            temporal.write_text(
+                "#!/usr/bin/env python3\n"
+                "from pathlib import Path\n"
+                f"Path({str(sentinel)!r}).write_text('called')\n"
+                "raise SystemExit(1)\n",
+                encoding="utf-8",
+            )
+            temporal.chmod(stat.S_IRWXU)
+
+            wt_dirty = work / "dirty-spec-wt"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_dirty))
+            dirty_file = wt_dirty / "dirty.txt"
+            dirty_file.write_text("do not delete\n", encoding="utf-8")
+
+            invalid_specs = [
+                {
+                    "schema": "automata.durable/v1",
+                    "mission_id": "m-bad-top",
+                    "automata_bin": str(CLI),
+                    "repo": "demo",
+                    "base_commit": base_rev,
+                    "unexpected_top_key": True,
+                    "steps": [
+                        {
+                            "id": "author",
+                            "agent": "mod",
+                            "workdir": str(wt_dirty),
+                            "prompt": "work",
+                        }
+                    ],
+                },
+                {
+                    "schema": "automata.durable/v1",
+                    "mission_id": "m-bad-step",
+                    "automata_bin": str(CLI),
+                    "repo": "demo",
+                    "base_commit": base_rev,
+                    "steps": [
+                        {
+                            "id": "author",
+                            "agent": "mod",
+                            "workdir": str(wt_dirty),
+                            "prompt": "work",
+                            "unexpected_step_key": 123,
+                        }
+                    ],
+                },
+                {
+                    "schema": "automata.durable/v1",
+                    "mission_id": "m-missing-prompt",
+                    "automata_bin": str(CLI),
+                    "steps": [
+                        {
+                            "id": "author",
+                            "agent": "mod",
+                            "workdir": str(wt_dirty),
+                        }
+                    ],
+                },
+            ]
+
+            state_dir = durable / "m-invalid"
+            state_dir.mkdir(mode=0o700)
+            for idx, bad_doc in enumerate(invalid_specs):
+                spec_path = durable / f"bad-{idx}-spec.json"
+                spec_path.write_text(json.dumps(bad_doc), encoding="utf-8")
+                with self.assertRaises(protocol.SchemaError):
+                    process.run_workflow(
+                        jj_bin=JJ_BIN,
+                        temporal_bin=temporal,
+                        env=dict(os.environ),
+                        repos_root=instance / "repos",
+                        state_dir=state_dir,
+                        spec_path=spec_path,
+                        work_dir=work,
+                        cleanup_on_failure=True,
+                    )
+                cli_res = self._run_cli(
+                    cfg,
+                    manifest,
+                    [
+                        "workflow",
+                        "run",
+                        "--state",
+                        str(state_dir),
+                        "--spec",
+                        str(spec_path),
+                        "--json",
+                    ],
+                )
+                self.assertEqual(cli_res.returncode, 1)
+                self.assertEqual(json.loads(cli_res.stderr)["error"], "invalid_schema")
+
+            self.assertFalse(sentinel.exists())
+            self.assertTrue(wt_dirty.exists())
+            self.assertEqual(dirty_file.read_text(encoding="utf-8"), "do not delete\n")
 
 
 if __name__ == "__main__":
