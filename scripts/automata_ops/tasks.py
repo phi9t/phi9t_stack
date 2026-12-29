@@ -64,6 +64,8 @@ def initialize(path: Path, source: Path, runs: Path, workers: set[str]) -> None:
     tasks = contract.validate(
         contract.unpack(read_file(source.resolve(strict=True))), workers
     )
+    for task in tasks:
+        contract.pin_checkers(task)
     plan = encode(tasks)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Never adopt a pre-existing file or overwrite an existing mission.
@@ -169,8 +171,10 @@ def prompt(task: dict, run: Path) -> str:
     public = {
         k: task[k] for k in ("id", "repo", "base", "objective", "scope", "depends")
     }
+    if "candidate" in task:
+        public["candidate"] = task["candidate"]
     rules = [
-        {k: v for k, v in rule.items() if k != "argv"}
+        {k: rule[k] for k in ("id", "criterion", "minimum") if k in rule}
         for rule in task["checks"] + task["evaluators"]
     ]
     return (
@@ -333,6 +337,15 @@ def execute(
                 attempt.event("preparing", reason or "claimed")
             if attempt.current()["inputs"] != expected:
                 raise ValueError("changed prerequisite identity")
+            if args.action != "retire":
+                contract.require_pinned(task)
+        # Do filesystem I/O outside the writer transaction, with the task locked.
+        if fresh:
+            try:
+                contract.verify_checker_identity(task)
+            except contract.CheckerIdentityError as exc:
+                attempt.record("refused", str(exc))
+                return show(db, task)
         receipt = launch(attempt) if fresh else None
         if receipt is not None and receipt["verdict"] == "refused":
             attempt.record("refused", receipt["error"])

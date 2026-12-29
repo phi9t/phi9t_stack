@@ -73,11 +73,36 @@ a nonempty `tasks` array. Unknown fields and duplicate keys are errors.
 | Task field | Meaning |
 | --- | --- |
 | `id`, `repo`, `base` | Unique task name, logical repo name and full lowercase commit ID |
+| `candidate` | Optional immutable revision for the worker to verify, exactly 40 lowercase hexadecimal digits |
 | `worker` | Authorized worker, subject to current host policy at dispatch |
 | `objective`, `scope` | Required deliverable and limits, including absolute authorized paths |
 | `depends`, `priority` | Prerequisite IDs, default empty, and nonnegative rank, default 100 |
 | `checks` | One or more hard rules with unique `id`, public `criterion` and trusted `argv` |
 | `evaluators` | Optional rules with those fields and a `minimum` in [0, 1] |
+
+### Pin checker inputs
+
+At `init`, Automata includes each executable's resolved path and SHA-256 in
+the stored plan. The normal script operand of Python, shell, Node, Ruby and
+Perl commands is included automatically, for example in
+`["/usr/bin/python3", "-I", "/srv/review/check.py", "/srv/review/golden.json"]`.
+Add `"files": ["/srv/review/golden.json"]` to that rule to pin the fixture.
+Both checks and evaluators accept this optional list of absolute paths.
+Use it for helpers, imported modules, interpreter wrappers and any scripts
+selected by custom options. Each file must already exist and be regular.
+Inline code is part of the plan. Other arguments can refer to live data,
+including a service readiness flag. Automata sends only the criteria, rule
+IDs and thresholds to the worker.
+
+The supervisor verifies the pins before dispatch and on either side of
+each checker call. A mismatch before launch records a refusal. A mismatch
+at verification records `check_error` and blocks dependents. Restore the
+reviewed files and use `resume` to recheck a frozen result. To change the
+checker intentionally, initialize a new ledger after reconciling the old
+one. Older ledgers without pins still allow `board`, `show` and retirement
+of an exact unknown run. They cannot launch or recheck a task.
+
+### Worker handoff
 
 The supervisor starts the worker in its private Estate. It supplies
 `artifacts/inputs.json`, an object keyed by direct prerequisite ID. The worker
@@ -136,7 +161,10 @@ Neither `show` nor `board` changes the ledger.
 
 This is local coordination. The operator controls the plan, checker
 executables, working copies and ledger. Preserve checker versions throughout
-a mission. Paths in argv are references to live files. An Estate scopes
+a mission. Digest checks detect drift at the time of each read. Keep code
+and fixtures in operator-controlled storage throughout execution. Indirect
+dependencies require explicit declarations, and a concurrent writer could
+change and restore bytes between checks. An Estate scopes
 ordinary writes and provides no OS confinement. Repo and base inform the
 assignment. Only a source-aware checker establishes which revision was
 actually delivered. Use authorized workers for restricted source and
