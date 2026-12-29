@@ -1,0 +1,59 @@
+{
+  "archive_qualification": "passed",
+  "archive_sha256": "60c6f305bb72eba55eecc0c943f7034a62c837dba46fc65a2cf4d61a9bd29b49",
+  "assets": {
+    "RELEASE-NOTES.md": {
+      "bytes": 2581,
+      "sha256": "c214b2a31c427ccac83d6cd76a12eb46a86b221888fd71bf29c5e3fbcf9fdcee"
+    },
+    "SHA256SUMS": {
+      "bytes": 96,
+      "sha256": "59f716eb078704bbdd364d84e334ff3e5364f280f64838bcac62cfc19a1e8d49"
+    },
+    "phi9t_stack-0.1.0-rc.9.tar.gz": {
+      "bytes": 403037,
+      "sha256": "60c6f305bb72eba55eecc0c943f7034a62c837dba46fc65a2cf4d61a9bd29b49"
+    },
+    "release.json": {
+      "bytes": 43462,
+      "sha256": "0910801d350dfa8bfff1ae7e2b8b1f1d04e3d526b85a1832bb4b3b0a61621d4a"
+    }
+  },
+  "limits": [
+    "Prerelease. Local reproducible build, verify, qualify, unpack, and full-profile local install/verify completed.",
+    "Remote GitHub release upload is separate from local deployment."
+  ],
+  "local_install_targets": {
+    "/Users/bytedance/.agents": {
+      "backup": "c0ff2d1810fc42d08f672528ca585c7f",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.claude": {
+      "backup": "22ac05009d1a47db8d514ad6c93ac08c",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.gemini": {
+      "backup": "73970da2f4e44976a81073dd6d3a5d98",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.local/share/paimon-isolated/home/.agents": {
+      "backup": "cf0fa0c9f4084a9fac2c357c8e30ab32",
+      "profile": "full",
+      "verified": true
+    }
+  },
+  "prerelease": true,
+  "reproducible_builds": 2,
+  "source_commit": "f6a34716f2fd3f8fb3266f4bd97861fce3530ca2",
+  "source_gate": {
+    "status": "passed",
+    "tests": 293,
+    "vignette_worker_estates": "passed"
+  },
+  "source_tree": "8bbfcc5cf00f0d8a3d1594ea95123ed3aa4b2886",
+  "tag": "v0.1.0-rc.9",
+  "version": "0.1.0-rc.9"
+}
