@@ -176,57 +176,49 @@ async fn run_json_cmd(mut cmd: Command, timeout: Duration) -> Result<serde_json:
     serde_json::from_slice(&out.stdout).map_err(|e| format!("invalid JSON output: {e}"))
 }
 
+// This is activity-side only. Generate once and persist before starting the child.
+fn new_run_id() -> Result<String, ActivityError> {
+    crate::journal::random_token_hex()
+        .map(|id| format!("dispatch-{id}"))
+        .map_err(|_| permanent("cannot generate dispatch id"))
+}
+
+fn same_attempt(journal: &StepJournal, value: &serde_json::Value) -> bool {
+    let (Some(id), Some(scope)) = (&journal.automata_run_id, &journal.scope) else {
+        return false;
+    };
+    let receipt = value.get("receipt").unwrap_or(value);
+    receipt["schema"] == "automata.delegation/v1"
+        && receipt["run_id"] == id.as_str()
+        && receipt["scope"] == scope.as_str()
+        && receipt["worker"] == journal.agent.as_str()
+}
+
+fn matches_attempt(journal: &StepJournal, value: &serde_json::Value) -> bool {
+    let receipt = value.get("receipt").unwrap_or(value);
+    same_attempt(journal, value)
+        && receipt["verdict"] == "ok"
+        && receipt["ok"] == true
+        && receipt["exit_code"] == 0
+        && receipt["timed_out"] == false
+}
+
 async fn reconcile_dispatched_step(
     automata_bin: &str,
-    scope: &str,
+    journal: &StepJournal,
 ) -> Result<Option<serde_json::Value>, String> {
-    let mut list_cmd = Command::new(automata_bin);
-    list_cmd.args(["runs", "--include-incomplete", "--json"]);
-    let listed = run_json_cmd(list_cmd, Duration::from_secs(30)).await?;
-    let runs = listed
-        .get("runs")
-        .and_then(|v| v.as_array())
-        .ok_or("runs response missing 'runs' array")?;
-
-    let mut matched_run_id: Option<String> = None;
-    for entry in runs {
-        let entry_scope = entry.get("scope").and_then(|v| v.as_str());
-        if entry_scope != Some(scope) {
-            continue;
-        }
-        let verdict = entry.get("verdict").and_then(|v| v.as_str());
-        let run_id = entry.get("run_id").and_then(|v| v.as_str());
-        if verdict == Some("ok")
-            && let Some(rid) = run_id
-        {
-            matched_run_id = Some(rid.to_string());
-        }
-    }
-    let Some(run_id) = matched_run_id else {
+    // A legacy journal has no attempt identity. No list or scope match is sufficient.
+    let Some(run_id) = &journal.automata_run_id else {
         return Ok(None);
     };
     let mut inspect_cmd = Command::new(automata_bin);
-    inspect_cmd.args(["inspect", &run_id, "--json"]);
+    inspect_cmd.args(["inspect", run_id, "--json"]);
     let inspected = run_json_cmd(inspect_cmd, Duration::from_secs(30)).await?;
-    if inspected.get("receipt").and_then(|r| r.get("verdict")).and_then(|v| v.as_str())
-        == Some("ok")
-        || inspected.get("verdict").and_then(|v| v.as_str()) == Some("ok")
-    {
-        Ok(Some(inspected))
-    } else {
-        Ok(None)
-    }
+    Ok(matches_attempt(journal, &inspected).then_some(inspected))
 }
 
 fn apply_delegate_json(journal: &mut StepJournal, value: &serde_json::Value) {
     let receipt = value.get("receipt").unwrap_or(value);
-    if let Some(rid) = receipt
-        .get("run_id")
-        .or_else(|| value.get("run_id"))
-        .and_then(|v| v.as_str())
-    {
-        journal.automata_run_id = Some(rid.to_string());
-    }
     if let Some(b) = receipt.get("backend").and_then(|v| v.as_str()) {
         journal.backend = Some(b.to_string());
     }
@@ -246,9 +238,9 @@ fn apply_delegate_json(journal: &mut StepJournal, value: &serde_json::Value) {
     }
 }
 
-fn build_delegate_command(automata_bin: &str, step: &StepSpec, scope: &str) -> Command {
+fn build_delegate_command(automata_bin: &str, step: &StepSpec, scope: &str, run_id: &str) -> Command {
     let mut cmd = Command::new(automata_bin);
-    cmd.args(["delegate", "--agent", &step.agent, "--scope", scope]);
+    cmd.args(["delegate", "--agent", &step.agent, "--scope", scope, "--run-id", run_id]);
     if let Some(wd) = &step.workdir {
         cmd.args(["--workdir", wd]);
     }
@@ -311,11 +303,7 @@ impl AutomataActivities {
 
         // 2. Previously dispatched (e.g., crash / SIGKILL mid-attempt): reconcile, never duplicate.
         if journal.state == StepState::Dispatched {
-            let scope = journal
-                .scope
-                .clone()
-                .ok_or_else(|| permanent("dispatched step missing recorded scope"))?;
-            match reconcile_dispatched_step(&mission.spec.automata_bin, &scope).await {
+            match reconcile_dispatched_step(&mission.spec.automata_bin, &journal).await {
                 Ok(Some(inspected)) => {
                     apply_delegate_json(&mut journal, &inspected);
                     journal.delegate_exit_code = Some(0);
@@ -364,35 +352,45 @@ impl AutomataActivities {
                 "durable-{}-{}-a{}",
                 input.mission_id, input.step_id, journal.attempt
             );
+            let run_id = new_run_id()?;
+            journal.automata_run_id = Some(run_id.clone());
             journal.scope = Some(scope.clone());
             journal.state = StepState::Dispatched;
             journal.error = None;
             save_step(&self.state, &journal)
                 .map_err(|e| permanent(format!("persist dispatch intent failed: {e}")))?;
 
-            let cmd = build_delegate_command(&mission.spec.automata_bin, &step_spec, &scope);
+            let cmd = build_delegate_command(&mission.spec.automata_bin, &step_spec, &scope, &run_id);
             let timeout = Duration::from_secs(step_spec.timeout_seconds.saturating_add(120));
-            let (code, stdout, stderr) = run_command_with_heartbeat(&ctx, cmd, timeout).await?;
+            let (code, stdout, _stderr) = run_command_with_heartbeat(&ctx, cmd, timeout).await?;
             journal.delegate_exit_code = code;
 
-            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&stdout) {
-                apply_delegate_json(&mut journal, &parsed);
-                if code == Some(0) && journal.delegate_verdict.as_deref() == Some("ok") {
-                    journal.state = StepState::AgentCompleted;
-                    journal.error = None;
-                } else {
-                    let msg = parsed
-                        .get("error")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("delegate failed or returned non-ok verdict");
+            let parsed = serde_json::from_str::<serde_json::Value>(&stdout).ok();
+            if let Some(value) = &parsed {
+                let r = value.get("receipt").unwrap_or(value);
+                if same_attempt(&journal, value) && r["ok"] == false && r["verdict"] != "ok" {
+                    apply_delegate_json(&mut journal, value);
                     journal.state = StepState::Failed;
-                    journal.error = Some(bounded_text(msg, MAX_SUMMARY_CHARS));
+                    journal.error = Some(format!("delegate failed for {run_id}"));
+                    save_step(&self.state, &journal)
+                        .map_err(|e| permanent(format!("save failure outcome: {e}")))?;
+                    return Ok(StepReceipt::from(&journal));
                 }
+            }
+            let evidence = match parsed {
+                Some(value) if code == Some(0) && matches_attempt(&journal, &value) => Some(value),
+                _ => reconcile_dispatched_step(&mission.spec.automata_bin, &journal)
+                    .await
+                    .unwrap_or_default(),
+            };
+            if let Some(receipt) = evidence {
+                apply_delegate_json(&mut journal, &receipt);
+                journal.state = StepState::AgentCompleted;
+                journal.error = None;
             } else {
-                journal.state = StepState::Failed;
-                journal.error = Some(bounded_text(
-                    &format!("delegate exited {code:?} with non-JSON output: {stderr}"),
-                    MAX_SUMMARY_CHARS,
+                journal.state = StepState::Blocked;
+                journal.error = Some(format!(
+                    "no matching successful receipt for {run_id} (exit {code:?}). Inspect before explicit retry"
                 ));
             }
             save_step(&self.state, &journal)

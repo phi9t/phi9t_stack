@@ -43,8 +43,7 @@ def load_runs():
     return [json.loads(line) for line in RUNS.read_text().splitlines() if line.strip()]
 
 if cmd == "runs":
-    print(json.dumps({{"runs": load_runs()}}))
-    sys.exit(0)
+    raise AssertionError("scope scans are forbidden")
 
 if cmd == "inspect":
     rid = args[1]
@@ -60,9 +59,11 @@ if cmd == "delegate":
     agent = args[args.index("--agent") + 1]
     with COUNTS.open("a") as f:
         f.write(f"{{scope}}\n")
-    run_id = f"run-{{scope}}"
+    run_id = args[args.index("--run-id") + 1]
+    assert run_id.startswith("dispatch-") and len(run_id) == 41
+    fields = {{"schema": "automata.delegation/v1", "worker": agent, "ok": True, "exit_code": 0, "timed_out": False}}
     if MODE == "kill_after_publish" and "step2" in scope and READY:
-        rec = {{
+        rec = {{**fields,
             "run_id": run_id,
             "scope": scope,
             "agent": agent,
@@ -73,15 +74,20 @@ if cmd == "delegate":
         }}
         with RUNS.open("a") as f:
             f.write(json.dumps(rec) + "\n")
+        # A later success under the same scope must not be adopted.
+        with RUNS.open("a") as f:
+            f.write(json.dumps(dict(rec, run_id="other")) + "\n")
         pathlib.Path(READY).write_text(run_id)
         time.sleep(60)
     if FAIL_ONCE_STEP and FAIL_ONCE_STEP in scope and scope.endswith("-a1"):
-        rec = {{
+        rec = {{**fields,
             "run_id": run_id,
             "scope": scope,
             "agent": agent,
             "backend": "stub-backend",
             "agent_digest": "deadbeef" * 8,
+            "ok": False,
+            "exit_code": 1,
             "verdict": "failed",
             "error": "simulated failure",
         }}
@@ -89,7 +95,7 @@ if cmd == "delegate":
             f.write(json.dumps(rec) + "\n")
         print(json.dumps(rec))
         sys.exit(1)
-    rec = {{
+    rec = {{**fields,
         "run_id": run_id,
         "scope": scope,
         "agent": agent,
@@ -98,8 +104,12 @@ if cmd == "delegate":
         "verdict": "ok",
         "sanitized_summary": f"done {{scope}}",
     }}
+    if MODE == "mismatch":
+        rec["worker"] = "other-worker"
     with RUNS.open("a") as f:
         f.write(json.dumps(rec) + "\n")
+    if MODE == "lost":
+        sys.exit(2)
     print(json.dumps(rec))
     sys.exit(0)
 
@@ -254,6 +264,7 @@ fn sigkill_mid_mission_recovers_without_duplicate_step() {
     let receipt: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(receipt["status"], "accepted");
 
+    assert_eq!(receipt["steps"][1]["automata_run_id"], fs::read_to_string(&ready).unwrap());
     let log = fs::read_to_string(&counts).unwrap();
     let lines: Vec<_> = log.lines().collect();
     assert_eq!(lines.iter().filter(|l| l.contains("step1")).count(), 1, "{lines:?}");
@@ -373,4 +384,28 @@ fn uncertain_dispatch_blocks_until_explicit_retry() {
         .output()
         .unwrap();
     assert!(rout.status.success(), "replay failed: {}", String::from_utf8_lossy(&rout.stderr));
+}
+
+#[test]
+fn reconcile_only_exact_dispatch_after_lost_output() {
+    for (mode, expected, launches) in [
+        ("lost", StepState::Accepted, 2),
+        ("mismatch", StepState::Blocked, 1),
+        ("failure", StepState::Failed, 1),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path().join("state");
+        let (stub, counts, _) = make_stub_automata(tmp.path());
+        let spec = tmp.path().join("mission.json");
+        write_spec(&spec, "lost-test", &stub, &make_verifier(tmp.path()), false);
+        let out = Command::new(bin_path())
+            .args(["--state", state.to_str().unwrap(), "run", spec.to_str().unwrap()])
+            .env("STUB_MODE", mode)
+            .env("STUB_FAIL_ONCE", if mode == "failure" { "step1" } else { "" })
+            .output().unwrap();
+        let first = load_step(&state, "lost-test", "step1").unwrap();
+        assert_eq!(first.state, expected, "{mode}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(first.automata_run_id.unwrap().starts_with("dispatch-"));
+        assert_eq!(fs::read_to_string(counts).unwrap().lines().count(), launches);
+    }
 }

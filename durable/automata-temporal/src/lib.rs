@@ -462,7 +462,7 @@ pub async fn cmd_resume(
     let profile = Profile::load(state)?;
     let state = fs::canonicalize(state)?;
     if let Some(step_id) = retry_step {
-        let _mission = load_mission(&state, mission_id)?;
+        let mission = load_mission(&state, mission_id)?;
         let mut step = load_step(&state, mission_id, step_id)?;
         if !matches!(step.state, StepState::Blocked | StepState::Failed) {
             return Err(format!(
@@ -471,10 +471,11 @@ pub async fn cmd_resume(
             )
             .into());
         }
-        step.attempt += 1;
-        step.state = StepState::Pending;
-        step.scope = None;
-        step.error = None;
+        let spec = mission.spec.steps.iter().find(|s| s.id == step_id)
+            .ok_or("unknown retry step")?;
+        let next = step.attempt.checked_add(1).ok_or("attempt counter exhausted")?;
+        step = crate::journal::StepJournal::initial(mission_id, spec);
+        step.attempt = next;
         save_step(&state, &step)?;
     }
     let client = profile.client().await?;
