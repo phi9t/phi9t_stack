@@ -102,6 +102,17 @@ bundled installer before promotion. Local checkout installation remains supporte
 
 Launch the supervisor CLI with the bundled `scripts/automata` entrypoint. It selects a uv-managed Python 3.13+ interpreter explicitly, so pdx worker discovery and execution use the same managed runtime instead of whatever `python3` is first on PATH, and it refuses before dispatch when uv or the selected runtime is unavailable. The base library in `scripts/automata.py` remains Python 3.9 compatible for direct use. The launcher resolves its own repository root, uses no absolute host paths, and never downloads a toolchain. Provision the managed runtime before invoking it.
 
+For direct delegation, generate a unique `RUN_ID` using `dispatch-` followed by
+32 lowercase hex digits. Save it with the assignment before running
+`automata delegate --agent "$AGENT" --run-id "$RUN_ID" -- "$PROMPT"`.
+If you lose the reply, inspect the same ID with `automata inspect "$RUN_ID" --json`. Do not replay the request while
+its effects are uncertain. A direct worker receipt cannot authorize promotion.
+To advance local mainline, confirm the accepted task matches the repository,
+exact base and candidate, then run
+`automata land "$REPO" "$COMMIT" --apply --db "$DB" --task "$TASK"`.
+Audit the result with the read-only command `automata land "$REPO" "$COMMIT"`.
+Local landing does not push.
+
 The installer requires Python 3.9+ in a managed uv environment and a POSIX
 filesystem. It has no third-party Python runtime dependencies. For source
 development, use uv 0.7.8+ and the committed `pyproject.toml` and `uv.lock`:
