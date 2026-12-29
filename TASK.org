@@ -57,7 +57,14 @@
      Reconcile each worker's history before limiting the rows. Compare the
      recorded names and attempt IDs against the task ledger. Distinguish
      refusal before launch, uncertain execution, failed checks and acceptance.
-**** TODO Verify independent contributions on a real change
+**** DONE Verify independent contributions on a real change
+     Codex integrated the Paimodex proposal for staging identity checks.
+     Inkodex owns independent review. The local landing gate requires its
+     approval and a fresh checkout of the reviewed revision.
+     AutomataCliTests.test_reject_redirected_staging exercises an ordinary
+     placeholder, a redirected checkout and a dangling .jj marker alongside
+     the registered workspace tests. See the Automata continuous-landing
+     ledger for the accepted revision and independent checks.
      Assign implementation, counterexample design and review separately.
      Reproduce an incorrect behavior, run the regression on the proposed
      fix and read back the accepted revision from local main.

@@ -492,6 +492,44 @@ with ExitStack() as stack:
         self.env["AUTOMATA_REPOS_ROOT"] = str(self.tmp / "automata/work/integration")
         self.assertNotEqual(self._cli("list").returncode, 0)
 
+    def test_reject_redirected_staging(self):
+        self.assertEqual(self._cli("sync").returncode, 0)
+        repo = self.repos_root / "demo_oss"
+        stage = self.tmp / "work" / "integration" / "demo_oss"
+        stage.mkdir(parents=True)
+        head = _run(
+            [str(JJ), "log", "--no-graph", "-r", "main", "-T", "commit_id"],
+            cwd=repo,
+            env=self.env,
+        )
+        self.assertEqual(head.returncode, 0, head.stderr)
+        land = ("land", "demo_oss", head.stdout.strip())
+        self.assertEqual(self._cli(*land).returncode, 0)
+        self.assertEqual(self._cli("audit", "demo_oss").returncode, 0)
+
+        # A dangling marker must not select the unstaged landing path.
+        marker = stage / ".jj"
+        marker.symlink_to(self.tmp / "missing")
+        with self.subTest("marker"):
+            result = self._cli(*land)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(json.loads(result.stderr)["error"], "operation_failed")
+        with self.subTest("audit marker"):
+            result = self._cli("audit", "demo_oss")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertFalse(
+                json.loads(result.stdout)["results"][0]["checks"]["local_ok"]
+            )
+        marker.rename(stage / "saved-link")
+        stage.rename(self.tmp / "placeholder")
+        stage.symlink_to(repo, target_is_directory=True)
+        with self.subTest("checkout"):
+            result = self._cli("audit", "demo_oss")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            row = json.loads(result.stdout)["results"][0]
+            self.assertFalse(row["checks"]["local_ok"])
+            self.assertIn("redirect", " ".join(row["errors"]))
+
     def test_audit_workspace_tips_without_moving_main(self):
         self.assertEqual(self._cli("sync").returncode, 0)
         repo = self.repos_root / "demo_oss"

@@ -60,6 +60,7 @@ outside the normal source gate.
 
 | Journey | Starting state and action | Observable proof and refusal | Automated exercise |
 |---|---|---|---|
+| Check staging identity | Use an ordinary placeholder, a dangling .jj link and a redirected checkout. | The placeholder passes. Redirects fail before staging inspection. | `AutomataCliTests.test_reject_redirected_staging` |
 | Audit registered workspace tips | Commit in a linked staging workspace while leaving the default bookmark unchanged. | Audit fails and lists the detached revision. Pending canonical task revisions are reported separately and a clean empty checkout passes. | `AutomataCliTests.test_audit_workspace_tips_without_moving_main`, `AutomataCliTests.test_audit_reports_active_task_separately` |
 | Admit repository tasks | Import a cyclic graph, ambiguous JSON, invalid rules and a valid forward reference. | Reject malformed plans before dispatch. Every task requires an independent hard check. | `tests/test_task_contract.py` |
 | Launch managed Automata runtime | Invoke `scripts/automata` from a foreign directory with an unrelated Python first on PATH. | Explicit pre-provisioned managed Python 3.13+; no implicit downloads; missing uv or runtime refuses before dispatch. Real uv fixture distinguishes availability from model inference. | `tests/test_automata_launch.py` |

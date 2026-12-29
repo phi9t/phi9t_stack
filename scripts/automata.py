@@ -676,6 +676,24 @@ def _unlanded_workspace_tips(
     )
 
 
+def _inspect_staging_dir(staging_dir: Path) -> bool:
+    # Inspect each component before descending. A missing optional checkout
+    # is different from a dangling redirect or inaccessible metadata.
+    marker = staging_dir / ".jj"
+    for component in (*reversed(marker.parents), marker):
+        try:
+            mode = component.lstat().st_mode
+        except FileNotFoundError:
+            return False
+        except OSError as exc:
+            raise ValueError("cannot inspect staging path") from exc
+        if stat.S_ISLNK(mode):
+            raise ValueError("redirected staging path")
+        if not stat.S_ISDIR(mode):
+            raise ValueError("invalid staging directory")
+    return True
+
+
 def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
     name = entry["name"]
     boundary = entry.get("boundary", "unknown")
@@ -766,7 +784,12 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
         if checks["unlanded_workspace_tips"] is None:
             errors.append("cannot enumerate canonical workspace tips")
     staging_base = repos_root.resolve().parent / "work" / "integration" / name
-    if staging_base.resolve() == staging_base and (staging_base / ".jj").is_dir():
+    try:
+        staged = _inspect_staging_dir(staging_base)
+    except ValueError as exc:
+        errors.append(str(exc))
+        staged = False
+    if staged:
         tip = _rev_id(staging_base, default_bm)
         if not tip or not main or not _is_ancestor(repo_dir, tip, main):
             errors.append("unlanded integration bookmark")
@@ -3102,8 +3125,9 @@ def cmd_land(args: argparse.Namespace) -> int:
     branch = entry.get("default_bookmark", "main")
     if not re.fullmatch(r"[0-9a-f]{12,40}", args.revision):
         raise ValueError("expected commit id")
-    if dest.resolve() != dest or source.resolve() != source:
+    if dest.resolve() != dest:
         raise ValueError("redirected path")
+    _inspect_staging_dir(source)
 
     with (dest / ".jj" / "automata-land.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -3170,7 +3194,7 @@ def _land_locked(args, dest, source, branch, runs):
         return 0
 
     old = clean()
-    staged = (source / ".jj").is_dir()
+    staged = _inspect_staging_dir(source)
     if staged:
         target = _rev_id(source, branch)
     else:

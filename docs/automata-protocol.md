@@ -479,6 +479,9 @@ canonical task revisions appear separately in `unlanded_workspace_tips` and
 can coexist with a clean checkout. An empty, undescribed single-parent working
 copy represents its parent. Revision identity alone cannot prove unique content.
 
+Audit and landing reject redirected staging paths and symbolic links at the
+staging `.jj` marker, including dangling links. An ordinary directory without
+a marker may still serve as a placeholder.
 Audit reads registered snapshots without visiting linked directories. Before
 retiring any copy check live edits, other heads, ignored and untracked evidence,
 dependent workspaces and active users. The command does not delete workspaces.
