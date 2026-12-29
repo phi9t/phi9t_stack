@@ -530,6 +530,8 @@ def _export_and_replay(
     state_dir: Path,
     mission_id: str,
     hist_path: Path,
+    *,
+    keep_file: bool = False,
 ) -> None:
     h = _run_temporal(
         temporal_bin, env, ["--state", str(state_dir), "history", mission_id], 60
@@ -541,47 +543,146 @@ def _export_and_replay(
     hist_path.parent.mkdir(parents=True, exist_ok=True)
     hist_path.write_text(h.stdout, encoding="utf-8")
     os.chmod(hist_path, 0o600)
-    r = _run_temporal(temporal_bin, env, ["replay", str(hist_path)], 60)
-    if r.returncode != 0:
-        raise protocol.ConformanceError(
-            "durable", f"replay failed: {r.stderr.strip() or r.stdout.strip()}"
-        )
+    try:
+        r = _run_temporal(temporal_bin, env, ["replay", str(hist_path)], 60)
+        if r.returncode != 0:
+            raise protocol.ConformanceError(
+                "durable", f"replay failed: {r.stderr.strip() or r.stdout.strip()}"
+            )
+    finally:
+        if not keep_file and hist_path.exists():
+            hist_path.unlink(missing_ok=True)
+
+
+def _cleanup_ephemeral_workdir(work_dir: Path, repos_root: Path, target: Path) -> bool:
+    if not target.is_absolute() or target.is_symlink() or not target.exists():
+        return False
+    work_root = work_dir.resolve(strict=True)
+    repos_resolved = repos_root.resolve(strict=True)
+    resolved = target.resolve(strict=True)
+    if (
+        resolved == work_root
+        or not resolved.is_relative_to(work_root)
+        or resolved.is_relative_to(repos_resolved)
+    ):
+        return False
+    shutil.rmtree(resolved)
+    return True
+
+
+def _spec_workdir(spec_doc: dict[str, Any]) -> Path | None:
+    for step in spec_doc.get("steps", []):
+        if isinstance(step, dict) and isinstance(step.get("workdir"), str):
+            p = Path(step["workdir"])
+            if p.is_absolute():
+                return p
+    return None
+
+
+def _cleanup_on_failure(
+    *,
+    jj_bin: str,
+    work_dir: Path | None,
+    repos_root: Path,
+    workdir: Path | None,
+    temp_hist: Path | None,
+) -> dict[str, Any] | None:
+    if temp_hist is not None and temp_hist.exists():
+        temp_hist.unlink(missing_ok=True)
+    if work_dir is None or not workdir or not workdir.exists():
+        return None
+    tip = _jj_rev(jj_bin, workdir, "@") if (workdir / ".jj").is_dir() else None
+    diff_stat = ""
+    if (workdir / ".jj").is_dir():
+        dp = _jj(jj_bin, workdir, "diff", "--stat")
+        if dp.returncode == 0:
+            diff_stat = dp.stdout.strip()[:2048]
+    removed = _cleanup_ephemeral_workdir(work_dir, repos_root, workdir)
+    return {
+        "cleaned": removed,
+        "workdir": str(workdir),
+        "tip_commit": tip,
+        "diff_stat": diff_stat,
+    }
 
 
 def run_workflow(
     *,
+    jj_bin: str = "jj",
     temporal_bin: Path,
     env: dict[str, str],
     repos_root: Path,
     state_dir: Path,
     spec_path: Path,
     replay_out: Path | None = None,
+    work_dir: Path | None = None,
+    cleanup_on_failure: bool = True,
+    auto_promote: bool = False,
+    promote_fn: Callable[[str], tuple[int, dict[str, Any]]] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     spec_doc = json.loads(spec_path.read_text(encoding="utf-8"))
     mission_id = spec_doc["mission_id"]
+    workdir = _spec_workdir(spec_doc)
     run_env = dict(env)
     if spec_doc.get("repo") and (repos_root / spec_doc["repo"] / ".venv").is_dir():
         run_env.setdefault(
             "UV_PROJECT_ENVIRONMENT",
             str((repos_root / spec_doc["repo"] / ".venv").resolve()),
         )
-    proc = _run_temporal(
-        temporal_bin, run_env, ["--state", str(state_dir), "run", str(spec_path)]
-    )
-    if proc.returncode != 0:
-        return proc.returncode or 1, {"error": (proc.stderr or proc.stdout).strip()}
-    receipt = json.loads(proc.stdout)
-    if receipt.get("status") != "accepted":
-        return 1, receipt
     hist_path = replay_out or state_dir.parent / f"{mission_id}-history.json"
-    _export_and_replay(temporal_bin, run_env, state_dir, mission_id, hist_path)
-    if (
-        _run_temporal(
-            temporal_bin, run_env, ["--state", str(state_dir), "verify"], 60
-        ).returncode
-        != 0
-    ):
-        raise protocol.ConformanceError("durable", "post-run store verify failed")
+    keep_hist = replay_out is not None
+    try:
+        proc = _run_temporal(
+            temporal_bin, run_env, ["--state", str(state_dir), "run", str(spec_path)]
+        )
+        if proc.returncode != 0:
+            payload: dict[str, Any] = {"error": (proc.stderr or proc.stdout).strip()}
+            if cleanup_on_failure:
+                payload["failure_cleanup"] = _cleanup_on_failure(
+                    jj_bin=jj_bin,
+                    work_dir=work_dir,
+                    repos_root=repos_root,
+                    workdir=workdir,
+                    temp_hist=None if keep_hist else hist_path,
+                )
+            return proc.returncode or 1, payload
+        receipt = json.loads(proc.stdout)
+        if receipt.get("status") != "accepted":
+            payload = dict(receipt)
+            if cleanup_on_failure:
+                payload["failure_cleanup"] = _cleanup_on_failure(
+                    jj_bin=jj_bin,
+                    work_dir=work_dir,
+                    repos_root=repos_root,
+                    workdir=workdir,
+                    temp_hist=None if keep_hist else hist_path,
+                )
+            return 1, payload
+        _export_and_replay(
+            temporal_bin,
+            run_env,
+            state_dir,
+            mission_id,
+            hist_path,
+            keep_file=keep_hist,
+        )
+        if (
+            _run_temporal(
+                temporal_bin, run_env, ["--state", str(state_dir), "verify"], 60
+            ).returncode
+            != 0
+        ):
+            raise protocol.ConformanceError("durable", "post-run store verify failed")
+    except Exception:
+        if cleanup_on_failure:
+            _cleanup_on_failure(
+                jj_bin=jj_bin,
+                work_dir=work_dir,
+                repos_root=repos_root,
+                workdir=workdir,
+                temp_hist=None if keep_hist else hist_path,
+            )
+        raise
     vc = next(
         (
             s.get("verified_commit_id")
@@ -590,16 +691,22 @@ def run_workflow(
         ),
         None,
     )
-    return 0, {
+    out: dict[str, Any] = {
         "schema": "automata.workflow.run/v1",
         "mission_id": mission_id,
         "state_dir": str(state_dir),
-        "history_file": str(hist_path),
+        "history_file": str(hist_path) if keep_hist else None,
         "replay": "passed",
         "verified": True,
         "verified_commit_id": vc,
         "receipt": receipt,
     }
+    if auto_promote and promote_fn is not None:
+        prc, pres = promote_fn(mission_id)
+        out["promoted"] = pres
+        if prc != 0:
+            return prc, out
+    return 0, out
 
 
 def promote_workflow(
@@ -660,6 +767,7 @@ def promote_workflow(
         state_dir,
         mission_id,
         state_dir.parent / f"{mission_id}-promote-history.json",
+        keep_file=False,
     )
     temp_bm = f"candidate/durable-{uuid.uuid4().hex[:12]}"
     if (
@@ -697,6 +805,121 @@ def promote_workflow(
         "replay": "passed",
         "landed": True,
         "retired": retired,
+    }
+
+
+def _match_canonical_repo(
+    wt: Path, repos_root: Path, repos: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    if not (wt / ".git").exists():
+        return None
+    p = _run(["git", "-C", str(wt), "remote", "get-url", "origin"], timeout=15)
+    if p.returncode != 0:
+        return None
+    origin = p.stdout.strip().rstrip("/")
+    by_name = {e["name"]: e for e in repos}
+    origin_path = Path(origin)
+    if origin_path.is_absolute():
+        try:
+            resolved = origin_path.resolve()
+        except OSError:
+            resolved = origin_path
+        if resolved.parent == repos_root.resolve() and resolved.name in by_name:
+            return by_name[resolved.name]
+    tail = origin.rsplit("/", 1)[-1].removesuffix(".git")
+    return by_name.get(tail)
+
+
+def gc_workspace(
+    *,
+    jj_bin: str,
+    repos_root: Path,
+    work_dir: Path,
+    runs_dir: Path,
+    repos: list[dict[str, Any]],
+    apply: bool = False,
+    build_targets: bool = False,
+) -> dict[str, Any]:
+    """Safely prune landed ephemeral worktrees, temp history JSONs, and optional build targets."""
+    work_root = work_dir.resolve(strict=True)
+    repos_resolved = repos_root.resolve(strict=True)
+    landed_wts: list[str] = []
+    skipped_unlanded: list[dict[str, str]] = []
+    temp_histories: list[str] = []
+    targets: list[str] = []
+
+    for child in sorted(work_root.iterdir()):
+        if child.is_symlink() or not child.is_dir():
+            continue
+        if child.name == "integration" or child.name.endswith(".worktrees"):
+            continue
+        if build_targets and child.name.endswith("-cargo-target"):
+            active_rust = (
+                _run(["pgrep", "-x", "cargo"]).returncode == 0
+                or _run(["pgrep", "-x", "rustc"]).returncode == 0
+            )
+            if not active_rust:
+                targets.append(str(child))
+                if apply:
+                    shutil.rmtree(child)
+            continue
+        if not (child / ".jj").is_dir():
+            continue
+        if (child / ".jj" / "automata-land.lock").exists():
+            skipped_unlanded.append({"path": str(child), "reason": "land-lock"})
+            continue
+        entry = _match_canonical_repo(child, repos_resolved, repos)
+        if entry is None:
+            continue
+        canonical = repos_resolved / entry["name"]
+        if not (canonical / ".jj").is_dir():
+            continue
+        branch = entry.get("default_bookmark", "main")
+        main_rev = _jj_rev(jj_bin, canonical, branch)
+        tip_rev = _jj_rev(jj_bin, child, "@-" if _jj_empty(jj_bin, child, "@") else "@")
+        if not main_rev or not tip_rev:
+            skipped_unlanded.append({"path": str(child), "reason": "unresolved-rev"})
+            continue
+        anc = _jj(
+            jj_bin,
+            canonical,
+            "log",
+            "--no-graph",
+            "-r",
+            f"({tip_rev}) & ::({main_rev})",
+            "-T",
+            "commit_id",
+        )
+        if anc.returncode == 0 and tip_rev in anc.stdout.split():
+            landed_wts.append(str(child))
+            if apply:
+                _cleanup_ephemeral_workdir(work_root, repos_resolved, child)
+        else:
+            skipped_unlanded.append(
+                {
+                    "path": str(child),
+                    "reason": f"unlanded:{entry['name']}:{tip_rev[:12]}",
+                }
+            )
+
+    durable_dir = runs_dir / "durable"
+    if durable_dir.is_dir():
+        for f in sorted(durable_dir.iterdir()):
+            if f.is_file() and (
+                f.name.endswith("-history.json")
+                or f.name.endswith("-promote-history.json")
+            ):
+                temp_histories.append(str(f))
+                if apply:
+                    f.unlink(missing_ok=True)
+
+    return {
+        "schema": "automata.workflow.gc/v1",
+        "applied": apply,
+        "landed_worktrees": landed_wts,
+        "temp_histories": temp_histories,
+        "build_targets": targets,
+        "skipped_unlanded": skipped_unlanded,
     }
 
 

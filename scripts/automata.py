@@ -3831,6 +3831,25 @@ def cmd_workflow(args: argparse.Namespace) -> int:
         )
         return 0
 
+    if action == "gc":
+        if cfg.config.work_dir is None:
+            raise protocol.ConformanceError(
+                "work_dir", "workflow gc requires work_dir in automata.json"
+            )
+        repos_root, selected = _select_repos(cfg, "oss", names=None)
+        emit_res(
+            process.gc_workspace(
+                jj_bin=jj_bin,
+                repos_root=repos_root,
+                work_dir=cfg.config.work_dir,
+                runs_dir=cfg.config.runs_dir,
+                repos=selected,
+                apply=args.apply,
+                build_targets=args.build_targets,
+            )
+        )
+        return 0
+
     temporal_bin = _resolve_temporal_bin(cfg.config)
     if temporal_bin is None:
         raise protocol.ConformanceError(
@@ -3841,15 +3860,85 @@ def cmd_workflow(args: argparse.Namespace) -> int:
         _validate_durable_state_dir(args.state, cfg.config),
     )
 
+    def _make_promote_fn(
+        repos_root: Path,
+        entry: dict[str, Any],
+        wt_override: Path | None,
+        do_retire: bool,
+    ) -> Callable[[str], tuple[int, dict[str, Any]]]:
+        assert cfg.config.work_dir is not None
+        work_dir = cfg.config.work_dir
+
+        def _do(mission_id: str) -> tuple[int, dict[str, Any]]:
+            def _land(rev: str) -> int:
+                with redirect_stdout(io.StringIO()):
+                    return cmd_land(
+                        argparse.Namespace(
+                            command="land",
+                            config=args.config,
+                            manifest=args.manifest,
+                            boundary="oss",
+                            allow_byted=False,
+                            allow_boundary=[],
+                            provider=None,
+                            provider_boundary=None,
+                            repo=entry["name"],
+                            revision=rev,
+                            apply=True,
+                            db=None,
+                            task=None,
+                            durable_state=state_dir,
+                            mission=mission_id,
+                        )
+                    )
+
+            return process.promote_workflow(
+                jj_bin=jj_bin,
+                temporal_bin=temporal_bin,
+                env=env,
+                repos_root=repos_root,
+                work_dir=work_dir,
+                repo=entry["name"],
+                branch=entry.get("default_bookmark", "main"),
+                state_dir=state_dir,
+                mission_id=mission_id,
+                worktree=wt_override,
+                retire=do_retire,
+                land_fn=_land,
+            )
+
+        return _do
+
     if action == "run":
-        repos_root, _ = _select_repos(cfg, "oss", names=None)
+        repos_root, selected = _select_repos(cfg, "oss", names=None)
+        spec_path = Path(args.spec).resolve(strict=True)
+        promote_fn = None
+        if args.promote:
+            if cfg.config.work_dir is None:
+                raise protocol.ConformanceError(
+                    "work_dir",
+                    "workflow run --promote requires work_dir in automata.json",
+                )
+            spec_repo = json.loads(spec_path.read_text(encoding="utf-8")).get("repo")
+            entry = next((e for e in selected if e["name"] == spec_repo), None)
+            if entry is None:
+                raise protocol.ConformanceError(
+                    "repo",
+                    f"workflow run --promote requires valid repo in spec: {spec_repo}",
+                )
+            promote_fn = _make_promote_fn(repos_root, entry, None, True)
         rc, payload = process.run_workflow(
+            jj_bin=jj_bin,
             temporal_bin=temporal_bin,
             env=env,
             repos_root=repos_root,
             state_dir=state_dir,
-            spec_path=Path(args.spec).resolve(strict=True),
+            spec_path=spec_path,
             replay_out=Path(args.replay_out) if args.replay_out else None,
+            work_dir=cfg.config.work_dir,
+            cleanup_on_failure=not args.keep_worktree,
+            auto_promote=args.promote,
+            promote_fn=promote_fn,
         )
         emit_res(payload)
         return rc
@@ -3860,43 +3949,13 @@ def cmd_workflow(args: argparse.Namespace) -> int:
                 "work_dir", "workflow promote requires work_dir in automata.json"
             )
         repos_root, (entry,) = _select_repos(cfg, "oss", names=[args.repo])
-
-        def _land(rev: str) -> int:
-            with redirect_stdout(io.StringIO()):
-                return cmd_land(
-                    argparse.Namespace(
-                        command="land",
-                        config=args.config,
-                        manifest=args.manifest,
-                        boundary="oss",
-                        allow_byted=False,
-                        allow_boundary=[],
-                        provider=None,
-                        provider_boundary=None,
-                        repo=entry["name"],
-                        revision=rev,
-                        apply=True,
-                        db=None,
-                        task=None,
-                        durable_state=state_dir,
-                        mission=args.mission,
-                    )
-                )
-
-        rc, payload = process.promote_workflow(
-            jj_bin=jj_bin,
-            temporal_bin=temporal_bin,
-            env=env,
-            repos_root=repos_root,
-            work_dir=cfg.config.work_dir,
-            repo=entry["name"],
-            branch=entry.get("default_bookmark", "main"),
-            state_dir=state_dir,
-            mission_id=args.mission,
-            worktree=Path(args.worktree) if args.worktree else None,
-            retire=args.retire,
-            land_fn=_land,
+        pfn = _make_promote_fn(
+            repos_root,
+            entry,
+            Path(args.worktree) if args.worktree else None,
+            not args.no_retire,
         )
+        rc, payload = pfn(args.mission)
         emit_res(payload)
         return rc
 
@@ -4525,25 +4584,38 @@ def main() -> int:
 
     p_wf_run = wf_sub.add_parser(
         "run",
-        help="Run durable mission, export history, verify deterministic replay and store",
+        help="Run durable mission, verify replay/store, clean up on failure, optionally promote+retire",
     )
     p_wf_run.add_argument("--state", required=True)
     p_wf_run.add_argument("--spec", required=True)
     p_wf_run.add_argument(
-        "--replay-out", help="Optional path for exported history JSON"
+        "--replay-out", help="Optional path to keep exported history JSON"
+    )
+    p_wf_run.add_argument(
+        "--promote", action="store_true", help="Auto-land and retire worktree on accept"
+    )
+    p_wf_run.add_argument(
+        "--keep-worktree",
+        action="store_true",
+        help="Opt out of automatic worktree cleanup on failure",
     )
     p_wf_run.add_argument("--json", action="store_true")
     p_wf_run.set_defaults(func=cmd_workflow)
 
     p_wf_prom = wf_sub.add_parser(
         "promote",
-        help="Verify replay, push verified commit, land via durable gate, optionally retire",
+        help="Verify replay, push verified commit, land via durable gate, and retire worktree",
     )
     p_wf_prom.add_argument("--repo", required=True)
     p_wf_prom.add_argument("--state", required=True)
     p_wf_prom.add_argument("--mission", required=True)
     p_wf_prom.add_argument("--worktree", help="Optional override worktree path")
-    p_wf_prom.add_argument("--retire", action="store_true")
+    p_wf_prom.add_argument(
+        "--retire", action="store_true", help="Retire worktree after landing (default)"
+    )
+    p_wf_prom.add_argument(
+        "--no-retire", action="store_true", help="Keep worktree after landing"
+    )
     p_wf_prom.add_argument("--json", action="store_true")
     p_wf_prom.set_defaults(func=cmd_workflow)
 
@@ -4556,6 +4628,15 @@ def main() -> int:
     p_wf_ret.add_argument("--force-discard", action="store_true")
     p_wf_ret.add_argument("--json", action="store_true")
     p_wf_ret.set_defaults(func=cmd_workflow)
+
+    p_wf_gc = wf_sub.add_parser(
+        "gc",
+        help="Safely prune landed ephemeral worktrees, temp histories, and optional build targets",
+    )
+    p_wf_gc.add_argument("--apply", action="store_true")
+    p_wf_gc.add_argument("--build-targets", action="store_true")
+    p_wf_gc.add_argument("--json", action="store_true")
+    p_wf_gc.set_defaults(func=cmd_workflow)
 
     args = parser.parse_args(raw_argv)
     if args.command == "exec":

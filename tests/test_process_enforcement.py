@@ -393,6 +393,250 @@ class ProcessEnforcementTests(unittest.TestCase):
             self.assertTrue(prom_doc["retired"]["retired"])
             self.assertFalse(wt.exists())
 
+    def test_workflow_cleanup_on_failure_and_gc(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, cfg, manifest, canonical = self._setup_instance(base)
+            runs = instance / "runs"
+            work = instance / "work"
+            durable = runs / "durable"
+            durable.mkdir(parents=True)
+            base_rev = _jj(
+                canonical, "log", "--no-graph", "-r", "main", "-T", "commit_id"
+            )
+
+            # 1. Stub temporal returning status=failed on run, accepted on run --promote.
+            temporal = instance / "tools" / "bin" / "automata-temporal"
+            temporal.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                "args = sys.argv[1:]\n"
+                "if 'run' in args:\n"
+                "    spec = json.load(open(args[-1]))\n"
+                "    if os.environ.get('STUB_OUTCOME') == 'fail':\n"
+                "        print(json.dumps({'mission_id': spec['mission_id'], 'status': 'failed', 'steps': []}))\n"
+                "        sys.exit(0)\n"
+                "    print(json.dumps({'mission_id': spec['mission_id'], 'status': 'accepted', 'steps': json.loads(os.environ['STUB_STEPS'])}))\n"
+                "    sys.exit(0)\n"
+                "if 'verify' in args:\n"
+                "    print(json.dumps({'verified': True, 'workflow_store': 'sqlite', 'missions': 1}))\n"
+                "    sys.exit(0)\n"
+                "if 'inspect' in args:\n"
+                "    print(os.environ['STUB_INSPECT'])\n"
+                "    sys.exit(0)\n"
+                "if 'history' in args:\n"
+                "    print(json.dumps({'events': []}))\n"
+                "    sys.exit(0)\n"
+                "if 'replay' in args:\n"
+                "    print(json.dumps({'replay': 'passed'}))\n"
+                "    sys.exit(0)\n"
+                "sys.exit(2)\n",
+                encoding="utf-8",
+            )
+            temporal.chmod(stat.S_IRWXU)
+
+            # Failure path cleans up worktree by default.
+            wt_fail = work / "fail-wt"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_fail))
+            (wt_fail / "a.txt").write_text("bad\n", encoding="utf-8")
+            spec_fail = durable / "m-fail-spec.json"
+            spec_fail.write_text(
+                json.dumps(
+                    {
+                        "schema": "automata.durable/v1",
+                        "mission_id": "m-fail",
+                        "repo": "demo",
+                        "base_commit": base_rev,
+                        "steps": [{"id": "author", "workdir": str(wt_fail)}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            st_fail = durable / "m-fail"
+            st_fail.mkdir(mode=0o700)
+            env_fail = {**os.environ, "HOME": str(cfg.parent), "STUB_OUTCOME": "fail"}
+            env_fail.pop("AUTOMATA_TEMPORAL_BIN", None)
+            r_fail = subprocess.run(
+                [
+                    sys.executable,
+                    str(CLI),
+                    "--config",
+                    str(cfg),
+                    "--manifest",
+                    str(manifest),
+                    "workflow",
+                    "run",
+                    "--state",
+                    str(st_fail),
+                    "--spec",
+                    str(spec_fail),
+                    "--json",
+                ],
+                env=env_fail,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r_fail.returncode, 1)
+            self.assertFalse(wt_fail.exists())
+            self.assertTrue(json.loads(r_fail.stdout)["failure_cleanup"]["cleaned"])
+            self.assertTrue(st_fail.exists())
+
+            # --keep-worktree opts out of failure cleanup.
+            wt_keep = work / "keep-wt"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_keep))
+            spec_keep = durable / "m-keep-spec.json"
+            spec_keep.write_text(
+                json.dumps(
+                    {
+                        "schema": "automata.durable/v1",
+                        "mission_id": "m-keep",
+                        "repo": "demo",
+                        "base_commit": base_rev,
+                        "steps": [{"id": "author", "workdir": str(wt_keep)}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            r_keep = subprocess.run(
+                [
+                    sys.executable,
+                    str(CLI),
+                    "--config",
+                    str(cfg),
+                    "--manifest",
+                    str(manifest),
+                    "workflow",
+                    "run",
+                    "--state",
+                    str(st_fail),
+                    "--spec",
+                    str(spec_keep),
+                    "--keep-worktree",
+                    "--json",
+                ],
+                env=env_fail,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r_keep.returncode, 1)
+            self.assertTrue(wt_keep.exists())
+
+            # workflow run --promote lands, retires worktree, and leaves zero *-history.json files.
+            wt_ok = work / "ok-wt"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_ok))
+            (wt_ok / "a.txt").write_text("good\n", encoding="utf-8")
+            _jj(wt_ok, "describe", "-m", "good")
+            cand_rev = _jj(wt_ok, "log", "--no-graph", "-r", "@", "-T", "commit_id")
+            rid = "20261229T000002Z-mod-abcdef"
+            self._write_receipt(runs, rid, "durable-m-ok-author-a1", "mod", "e" * 64)
+            steps = [
+                {
+                    "step_id": "author",
+                    "agent": "mod",
+                    "state": "accepted",
+                    "attempt": 1,
+                    "scope": "durable-m-ok-author-a1",
+                    "automata_run_id": rid,
+                    "agent_digest": "e" * 64,
+                    "verify_passed": True,
+                    "verified_conflicts": False,
+                    "verified_commit_id": cand_rev,
+                }
+            ]
+            ins = {
+                "mission_id": "m-ok",
+                "sha256": "f" * 64,
+                "repo": "demo",
+                "base_commit": base_rev,
+                "spec_steps": [
+                    {
+                        "id": "author",
+                        "agent": "mod",
+                        "workdir": str(wt_ok),
+                        "has_verifier": True,
+                    }
+                ],
+                "steps": steps,
+            }
+            spec_ok = durable / "m-ok-spec.json"
+            spec_ok.write_text(
+                json.dumps(
+                    {
+                        "schema": "automata.durable/v1",
+                        "mission_id": "m-ok",
+                        "repo": "demo",
+                        "base_commit": base_rev,
+                        "steps": [{"id": "author", "workdir": str(wt_ok)}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            st_ok = durable / "m-ok"
+            st_ok.mkdir(mode=0o700)
+            env_ok = {
+                **os.environ,
+                "HOME": str(cfg.parent),
+                "STUB_OUTCOME": "ok",
+                "STUB_STEPS": json.dumps(steps),
+                "STUB_INSPECT": json.dumps(ins),
+            }
+            env_ok.pop("AUTOMATA_TEMPORAL_BIN", None)
+            r_ok = subprocess.run(
+                [
+                    sys.executable,
+                    str(CLI),
+                    "--config",
+                    str(cfg),
+                    "--manifest",
+                    str(manifest),
+                    "workflow",
+                    "run",
+                    "--state",
+                    str(st_ok),
+                    "--spec",
+                    str(spec_ok),
+                    "--promote",
+                    "--json",
+                ],
+                env=env_ok,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+            self.assertFalse(wt_ok.exists())
+            self.assertTrue(json.loads(r_ok.stdout)["promoted"]["landed"])
+            self.assertEqual(list(durable.glob("*-history.json")), [])
+
+            # workflow gc removes landed worktree + stray history JSON while sparing unlanded worktree.
+            wt_landed = work / "landed-wt"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_landed))
+            wt_unlanded = work / "unlanded-wt"
+            _jj(
+                canonical,
+                "git",
+                "clone",
+                "--colocate",
+                str(canonical),
+                str(wt_unlanded),
+            )
+            (wt_unlanded / "a.txt").write_text("wip\n", encoding="utf-8")
+            _jj(wt_unlanded, "describe", "-m", "wip")
+            stray = durable / "stray-history.json"
+            stray.write_text("{}", encoding="utf-8")
+            gc_res = self._run_cli(
+                cfg, manifest, ["workflow", "gc", "--apply", "--json"]
+            )
+            self.assertEqual(gc_res.returncode, 0, gc_res.stderr)
+            gdoc = json.loads(gc_res.stdout)
+            self.assertIn(str(wt_landed), gdoc["landed_worktrees"])
+            self.assertIn(str(stray), gdoc["temp_histories"])
+            self.assertFalse(wt_landed.exists())
+            self.assertFalse(stray.exists())
+            self.assertTrue(wt_unlanded.exists())
+
     def test_enforce_detects_dirty_repo_and_passes_when_clean(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw).resolve()
