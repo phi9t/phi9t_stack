@@ -60,6 +60,67 @@ def read_file(path: Path) -> bytes:
         return data
 
 
+def _runs_binding(path: Path, runs: Path) -> str:
+    """Only ledgers under the configured runs/missions tree can move with it."""
+    if not path.parent.is_relative_to(runs / "missions"):
+        return str(runs)
+    # A same-filesystem rename preserves these objects, including the instance
+    # directory. Moving just runs/, replacing the ledger or copying it does not.
+    identities = []
+    for item in (runs.parent, runs, path):
+        info = item.lstat()
+        identities.append((info.st_dev, info.st_ino))
+    return encode(
+        {
+            "schema": "automata.runs-binding/v1",
+            "instance": str(runs.parent),
+            "ledger": str(path.relative_to(runs.parent)),
+            "objects": identities,
+        }
+    )
+
+
+def verify_runs(
+    db: sqlite3.Connection, path: Path, runs: Path, stored: str
+) -> str | None:
+    """Validate a stopped instance rename for dispatch or read-only promotion."""
+    if not isinstance(stored, str):
+        raise ValueError("missing supervisor runs binding")
+    if stored == str(runs):  # Older ledgers always bind to the literal path.
+        return None
+    current = _runs_binding(path, runs)
+    if stored == current:
+        return None
+    if not stored.startswith("{") or not current.startswith("{"):
+        raise ValueError("restore the original supervisor runs directory")
+    previous = contract.unpack(stored.encode())
+    origin = previous.get("instance")
+    if not isinstance(origin, str) or not Path(origin).is_absolute():
+        raise ValueError("missing original instance path")
+    previous["instance"] = str(runs.parent)
+    if encode(previous) != current:
+        raise ValueError("restore the original supervisor runs directory")
+    for row in db.execute("SELECT state,run_id,scope,receipt_sha FROM attempt"):
+        if row["state"] not in RETRYABLE | {"accepted", "check_error"}:
+            raise ValueError("resolve unfinished attempts before moving the instance")
+        run = row["run_id"]
+        if not run and row["state"] == "refused":
+            continue
+        if not run or Path(run).name != run or run in {".", ".."}:
+            raise ValueError("missing run identity after move")
+        try:
+            receipt = contract.unpack(read_file(runs / run / "receipt.json"))
+        except (OSError, RuntimeError, ValueError):
+            raise ValueError("missing or damaged receipt after move") from None
+        if (
+            receipt.get("run_id") != run
+            or receipt.get("scope") != row["scope"]
+            or digest(encode(receipt).encode()) != row["receipt_sha"]
+        ):
+            raise ValueError("unmatched receipt after move")
+    return current
+
+
 def initialize(path: Path, source: Path, runs: Path, workers: set[str]) -> None:
     tasks = contract.validate(
         contract.unpack(read_file(source.resolve(strict=True))), workers
@@ -74,7 +135,7 @@ def initialize(path: Path, source: Path, runs: Path, workers: set[str]) -> None:
         db.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         db.execute(
             "INSERT INTO mission VALUES(?,?,?,?)",
-            (uuid.uuid4().hex, str(runs), plan, digest(plan.encode())),
+            (uuid.uuid4().hex, _runs_binding(path, runs), plan, digest(plan.encode())),
         )
 
 
@@ -286,10 +347,19 @@ def execute(
     tasks: dict,
     runs: Path,
     launch: Callable,
+    *,
+    relocation: tuple[str, str] | None = None,
 ) -> dict:
     with ExitStack() as locks:
         with db:
             db.execute("BEGIN IMMEDIATE")
+            if relocation is not None:
+                # Commit the new location only with the first successful claim.
+                updated = db.execute(
+                    "UPDATE mission SET runs=? WHERE runs=?", relocation
+                )
+                if updated.rowcount != 1:
+                    raise ValueError("mission moved concurrently, reopen it")
             key = args.id
             if key is None:
                 ready = board(db, tasks)["ready"]
@@ -382,9 +452,9 @@ def command(
                 raise ValueError("unknown task")
             data = show(db, tasks[args.id])
         else:
-            if str(runs) != mission["runs"]:
-                raise ValueError("restore the original supervisor runs directory")
-            data = execute(db, args, tasks, runs, launch)
+            moved = verify_runs(db, args.db, runs, mission["runs"])
+            relocation = (moved, mission["runs"]) if moved is not None else None
+            data = execute(db, args, tasks, runs, launch, relocation=relocation)
             status = int(data["state"] not in {"accepted", "retired"})
         identity = {"mission": mission["id"], "plan_sha256": mission["digest"]}
         return {**identity, **data}, status

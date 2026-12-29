@@ -32,11 +32,9 @@ def authorize(
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
         (mission,) = db.execute("SELECT * FROM mission")
-        if (
-            mission["runs"] != str(runs)
-            or tasks.digest(mission["plan"].encode()) != mission["digest"]
-        ):
-            raise ValueError("mission or runs directory mismatch")
+        if tasks.digest(mission["plan"].encode()) != mission["digest"]:
+            raise ValueError("damaged mission")
+        tasks.verify_runs(db, path, runs, mission["runs"])
         (definition,) = (t for t in json.loads(mission["plan"]) if t["id"] == task_id)
         if (
             definition["repo"] != repo

@@ -65,6 +65,29 @@ The process releases that lock on exit. Do not remove lock files. No daemon
 is required. A refused claim, empty ready queue or unsuccessful attempt
 returns nonzero. Check the board to distinguish an idle queue from completion.
 
+### Rename a stopped local instance
+
+For a movable mission, create its private database below `missions/` in the
+configured runs directory, for example `$INSTANCE/runs/missions/build.db`.
+Keep that runs directory directly under the instance root. Stop all writers
+and reconcile live and uncertain attempts before renaming the entire instance
+on the same filesystem. Point the CLI and database path at the new location.
+An instance-relative configuration keeps the checkout and agent paths valid.
+
+The ledger records the database's relative path and filesystem identities of
+the instance directory, runs directory and database. A rename preserves those
+identities. On the first execution at a new location, the supervisor verifies
+stored receipt digests and refuses incomplete attempts. The location changes
+with the first successful claim. Landing checks the same binding without
+updating the ledger. `board` and `show` remain available for inspection.
+An unchanged checker and intact receipt allow `resume` after a `check_error`.
+
+This rule excludes copies, cross-device transfers, moving the runs directory
+alone and changing its configured name. Existing literal-path ledgers and
+databases outside `missions/` remain bound to the original runs path.
+Absolute paths in reviewed plans, including checker and fixture paths,
+stay unchanged. Restore the original location to reconcile unresolved work.
+
 ## Plan and result contract
 
 The top-level JSON object has `schema` equal to `automata.tasks/v1` and
