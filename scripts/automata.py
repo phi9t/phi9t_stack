@@ -2326,7 +2326,7 @@ def _restricted_boundaries(cfg: Runtime) -> set[str]:
 
 def _cmd_collection(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
-    subcmd = args.command
+    subcmd = getattr(args, "repo_action", None) or args.command
     schema = f"automata.{subcmd}/v1"
     command = getattr(args, "cmd", [])
     if subcmd == "exec" and not command:
@@ -3404,7 +3404,10 @@ def cmd_agents(args: argparse.Namespace) -> int:
             "agent_digest": prof.agent_digest or prof.profile_sha256,
         }
 
-    if getattr(args, "agents_action", None) == "show":
+    if (
+        getattr(args, "agents_action", None) == "show"
+        or getattr(args, "agent_action", None) == "show"
+    ):
         name = protocol.validate_identifier(args.name, "agent.name")
         if name not in profiles:
             print(
@@ -3774,6 +3777,46 @@ def cmd_enforce(args: argparse.Namespace) -> int:
             [[c["check"], "OK" if c["ok"] else "FAIL", c["detail"]] for c in checks],
         )
     return 0 if ok else 1
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    selected = [
+        k for k in ("doctor", "enforce", "providers") if getattr(args, k, False)
+    ]
+    dispatch = {
+        "doctor": cmd_doctor,
+        "enforce": cmd_enforce,
+        "providers": cmd_providers,
+    }
+    if len(selected) == 1:
+        return dispatch[selected[0]](args)
+    targets = selected or ["doctor", "enforce"]
+    all_ok = True
+    if args.json:
+        results: dict[str, Any] = {}
+        for target in targets:
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = dispatch[target](args)
+            all_ok = all_ok and rc == 0
+            raw = buf.getvalue().strip()
+            try:
+                results[target] = json.loads(raw) if raw else {"ok": rc == 0}
+            except ValueError:
+                results[target] = {"ok": rc == 0, "output": raw}
+        print(
+            json.dumps(
+                {"schema": "automata.check/v1", "ok": all_ok, **results}, indent=2
+            )
+        )
+        return 0 if all_ok else 1
+    for idx, target in enumerate(targets):
+        if idx:
+            print()
+        print(f"== {target.upper()} ==")
+        rc = dispatch[target](args)
+        all_ok = all_ok and rc == 0
+    return 0 if all_ok else 1
 
 
 def cmd_workflow(args: argparse.Namespace) -> int:
@@ -4157,23 +4200,29 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 
 def _add_access(p: argparse.ArgumentParser, *, global_options: bool = False) -> None:
-    p.add_argument("--allow-byted", action="store_true", default=argparse.SUPPRESS)
+    hide = argparse.SUPPRESS if global_options else None
+    p.add_argument(
+        "--allow-byted",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
+    )
     p.add_argument(
         "--allow-boundary",
         action="append",
         metavar="NAME",
         dest="global_grants" if global_options else "allow_boundary",
-        help="Grant one exact boundary name. Repeat for additional boundaries.",
+        help=hide or "Grant one exact boundary name. Repeat for additional boundaries.",
     )
     p.add_argument(
         "--provider",
         default=argparse.SUPPRESS,
-        help="Additional provider manifest path",
+        help=hide or "Additional provider manifest path",
     )
     p.add_argument(
         "--provider-boundary",
         default=argparse.SUPPRESS,
-        help=f"Boundary of the additional provider (default {LEGACY_BOUNDARY})",
+        help=argparse.SUPPRESS,
     )
 
 
@@ -4190,106 +4239,240 @@ def _add_common_selection(p: argparse.ArgumentParser, with_via: bool = False) ->
     p.add_argument("--json", action="store_true", help="Emit JSON output")
 
 
-def _normalize_blobstore_args(argv: list[str]) -> list[str]:
-    """Allow `--blobstore-arg --flag` without argparse treating --flag as an option."""
-    out: list[str] = []
-    i = 0
-    while i < len(argv):
-        if argv[i] == "--blobstore-arg" and i + 1 < len(argv):
-            out.append(f"--blobstore-arg={argv[i + 1]}")
-            i += 2
-        else:
-            out.append(argv[i])
-            i += 1
-    return out
+def _configure_list(p: argparse.ArgumentParser) -> None:
+    _add_common_selection(p)
+    p.set_defaults(func=cmd_list)
 
 
-def main() -> int:
-    raw_argv = sys.argv[1:]
-    trailing: list[str] = []
-    if "--" in raw_argv:
-        sep = raw_argv.index("--")
-        trailing = raw_argv[sep + 1 :]
-        raw_argv = raw_argv[:sep]
-    raw_argv = _normalize_blobstore_args(raw_argv)
+def _configure_collection(p: argparse.ArgumentParser) -> None:
+    _add_common_selection(p, with_via=True)
+    p.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
+    p.set_defaults(func=_cmd_collection)
 
-    parser = argparse.ArgumentParser(
-        prog="automata",
-        description="phi9t_stack cohort CLI with supervised ByteDance worker delegation",
+
+def _configure_doctor(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--boundary", default="oss")
+    _add_access(p)
+    p.add_argument("--via", help="Delegate checks to a configured worker")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_doctor)
+
+
+def _configure_hydrate_profile(p: argparse.ArgumentParser) -> None:
+    p.add_argument("profile", help="Profile name in cohort/profiles/")
+    p.add_argument("--root", help="Checkout root directory")
+    _add_access(p)
+    p.add_argument("--out", help="Write profile JSON to file")
+    p.set_defaults(func=cmd_hydrate_profile)
+
+
+def _configure_assemble(p: argparse.ArgumentParser) -> None:
+    p.add_argument("profile", help="Profile name in cohort/profiles/")
+    p.add_argument("--mode", choices=("hydrate", "estate"), default="hydrate")
+    p.add_argument("--root", help="Checkout root directory")
+    p.add_argument("--dest", help="New output directory. Existing paths are refused.")
+    p.add_argument("--devx-worktree", help=argparse.SUPPRESS)
+    _add_access(p)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_assemble)
+
+
+def _configure_hydrate(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--profile", required=True, help="Profile JSON file or catalog name")
+    p.add_argument("--checkout-root", required=True, help="Checkout root directory")
+    p.add_argument("--output", required=True, help="Fresh output directory")
+    p.add_argument("--examples-dir", default=None, help="Optional examples source")
+    p.add_argument("--output-name", default=None, help="Optional workspace filename")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_hydrate)
+
+
+def _configure_providers(p: argparse.ArgumentParser) -> None:
+    _add_access(p)
+    p.add_argument(
+        "--verify",
+        action="store_true",
+        help="Check provider files, ownership, workers and adapters",
     )
-    parser.add_argument("--config", help="Optional path to automata config.json")
-    parser.add_argument("--manifest", help="Optional override path to oss.json")
-    _add_access(parser, global_options=True)
-    parser.set_defaults(provider=None, provider_boundary=None)
-    parser.add_argument("--supervised-worker", help=argparse.SUPPRESS)
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    p_list = sub.add_parser("list", help="List manifest repos")
-    _add_common_selection(p_list)
-    p_list.set_defaults(func=cmd_list)
-
-    p_status = sub.add_parser("status", help="Parallel colocated-jj status table")
-    _add_common_selection(p_status, with_via=True)
-    p_status.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_status.set_defaults(func=_cmd_collection)
-
-    p_audit = sub.add_parser("audit", help="Read-only offline compliance audit (JSON)")
-    _add_common_selection(p_audit, with_via=True)
-    p_audit.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_audit.set_defaults(func=_cmd_collection)
-
-    p_sync = sub.add_parser(
-        "sync", help="Clone missing + fetch clean + track default bookmarks"
+    p.add_argument("--name", help="Verify only the named provider")
+    p.add_argument(
+        "--probe-blobstore",
+        metavar="STORE",
+        help="With --verify, write and read a disposable test object. The object remains in the store.",
     )
-    _add_common_selection(p_sync, with_via=True)
-    p_sync.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_sync.set_defaults(func=_cmd_collection)
+    p.add_argument("--via", help="Delegate provider inspection to a configured worker")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_providers)
 
-    p_upd = sub.add_parser(
-        "update", help="Sync + advance empty clean @ to <default>@origin"
-    )
-    _add_common_selection(p_upd, with_via=True)
-    p_upd.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_upd.set_defaults(func=_cmd_collection)
 
-    p_doc = sub.add_parser(
-        "doctor", help="Check worker setup, version control and disk space"
-    )
-    p_doc.add_argument("--boundary", default="oss")
-    _add_access(p_doc)
-    p_doc.add_argument("--via", help="Delegate checks to a configured worker")
-    p_doc.add_argument("--json", action="store_true")
-    p_doc.set_defaults(func=cmd_doctor)
+def _configure_mainline(p: argparse.ArgumentParser) -> None:
+    ml_sub = p.add_subparsers(dest="mainline_action", required=True)
+    for ml_act in ("audit", "apply"):
+        p_ml_cmd = ml_sub.add_parser(
+            ml_act, help=f"{ml_act.title()} mainline reconciliation"
+        )
+        p_ml_cmd.add_argument("repo_path")
+        p_ml_cmd.add_argument("--remote-url", default=None)
+        p_ml_cmd.add_argument("--branch", required=True)
+        p_ml_cmd.add_argument("--bundle", default=None)
+        p_ml_cmd.add_argument("--rev", default=None)
+        p_ml_cmd.add_argument("--json", action="store_true")
+        p_ml_cmd.set_defaults(func=cmd_mainline)
 
-    p_hp = sub.add_parser(
-        "hydrate-profile", help="Emit a workspace profile for hydrate"
-    )
-    p_hp.add_argument("profile", help="Profile name in cohort/profiles/")
-    p_hp.add_argument("--root", help="Checkout root directory")
-    _add_access(p_hp)
-    p_hp.add_argument("--out", help="Write profile JSON to file")
-    p_hp.set_defaults(func=cmd_hydrate_profile)
 
-    p_asm = sub.add_parser(
-        "assemble",
-        help="Assemble a workspace (hydrate or estate snapshot) natively via automata_ops",
+def _configure_land(p: argparse.ArgumentParser) -> None:
+    p.add_argument("repo")
+    p.add_argument("revision")
+    p.add_argument("--boundary", default="oss")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument(
+        "--db", type=Path, help="Private mission ledger for an advancing --apply"
     )
-    p_asm.add_argument("profile", help="Profile name in cohort/profiles/")
-    p_asm.add_argument("--mode", choices=("hydrate", "estate"), default="hydrate")
-    p_asm.add_argument("--root", help="Checkout root directory")
-    p_asm.add_argument(
-        "--dest", help="New output directory. Existing paths are refused."
+    p.add_argument("--task", help="Accepted task bound to this candidate")
+    p.add_argument(
+        "--durable-state",
+        type=Path,
+        help="Private embedded Temporal state dir for an advancing --apply",
     )
-    p_asm.add_argument("--devx-worktree", help=argparse.SUPPRESS)
-    _add_access(p_asm)
-    p_asm.add_argument("--json", action="store_true")
-    p_asm.set_defaults(func=cmd_assemble)
+    p.add_argument(
+        "--mission",
+        help="Accepted durable mission ID bound to this candidate",
+    )
+    _add_access(p)
+    p.set_defaults(func=cmd_land)
 
-    p_est = sub.add_parser(
-        "estate",
-        help="Native content-addressed estate snapshot/resume/fork/push/pull",
+
+def _configure_path(p: argparse.ArgumentParser) -> None:
+    p.add_argument("repo")
+    _add_access(p)
+    p.set_defaults(func=cmd_path)
+
+
+def _configure_delegate(
+    p: argparse.ArgumentParser, *, positional_agent: bool = False
+) -> None:
+    _add_access(p)
+    if positional_agent:
+        p.add_argument(
+            "worker",
+            metavar="AGENT",
+            help="Configured agent name under agents/",
+        )
+    else:
+        p.add_argument(
+            "--agent",
+            "--worker",
+            dest="worker",
+            required=True,
+            help="Configured agent name under agents/",
+        )
+    p.add_argument("--model", help="Optional model override")
+    p.add_argument(
+        "--effort",
+        choices=sorted(agents.VALID_EFFORTS),
+        help="Optional reasoning effort override",
     )
-    est_sub = p_est.add_subparsers(dest="estate_action", required=True)
+    p.add_argument(
+        "--sandbox",
+        choices=sorted(agents.VALID_SANDBOXES),
+        help="Sandbox policy (default from agent profile or workspace-write)",
+    )
+    p.add_argument(
+        "--workdir",
+        help="Optional absolute working root passed to codex exec -C",
+    )
+    p.add_argument(
+        "--add-dir",
+        action="append",
+        default=[],
+        help="Additional writable directory passed to codex exec --add-dir",
+    )
+    p.add_argument(
+        "--output-schema",
+        help="Optional JSON Schema file path for final response",
+    )
+    p.add_argument(
+        "--grant",
+        action="append",
+        choices=sorted(agents.VALID_GRANTS),
+        default=[],
+        help="Explicitly grant env access (ssh, kerberos, proxy) if permitted by profile",
+    )
+    p.add_argument(
+        "--run-id",
+        help="Unique dispatch-<32 lowercase hex> for subsequent inspect after a lost reply",
+    )
+    p.add_argument("--scope", default="ad-hoc", help="Short task scope label")
+    p.add_argument("--timeout", type=int, default=300, help="Timeout in seconds")
+    p.add_argument("--verify-cmd", help="Optional independent verifier shell command")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_delegate)
+
+
+def _configure_runs(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--current-thread",
+        action="store_true",
+        help="Only runs launched by this Codex thread",
+    )
+    p.add_argument(
+        "--include-incomplete",
+        action="store_true",
+        help="Show starts without a matching finish as unknown",
+    )
+    p.add_argument(
+        "--worker",
+        action="append",
+        metavar="NAME",
+        help="Match a recorded worker name before --last (repeat for any of several)",
+    )
+    p.add_argument("--last", type=int, default=20, help="Max recent runs to show")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_runs)
+
+
+def _configure_inspect(p: argparse.ArgumentParser) -> None:
+    p.add_argument("run_id")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_inspect)
+
+
+def _configure_durable(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "durable_command",
+        choices=(
+            "init",
+            "serve",
+            "run",
+            "submit",
+            "status",
+            "wait",
+            "resume",
+            "history",
+            "inspect",
+            "verify",
+            "replay",
+        ),
+    )
+    p.add_argument("--state", help="Private durable state directory under runs/")
+    p.add_argument(
+        "durable_args",
+        nargs=argparse.REMAINDER,
+        help="Arguments forwarded to automata-temporal",
+    )
+    p.set_defaults(func=cmd_durable)
+
+
+def _configure_enforce(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--repo", help="Optional single OSS repo name to check")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_enforce)
+
+
+def _configure_estate(
+    p: argparse.ArgumentParser, *, include_workspace: bool = False
+) -> None:
+    est_sub = p.add_subparsers(dest="estate_action", required=True)
     p_est_snap = est_sub.add_parser(
         "snapshot", help="Capture a content-addressed snapshot"
     )
@@ -4308,42 +4491,6 @@ def main() -> int:
         p_est_rf.add_argument("--key", help="64-hex snapshot manifest digest")
         p_est_rf.add_argument("--json", action="store_true")
         p_est_rf.set_defaults(func=cmd_estate)
-
-    p_hyd = sub.add_parser(
-        "hydrate", help="Hydrate a workspace directory from an explicit profile JSON"
-    )
-    p_hyd.add_argument(
-        "--profile", required=True, help="Profile JSON file or catalog name"
-    )
-    p_hyd.add_argument("--checkout-root", required=True, help="Checkout root directory")
-    p_hyd.add_argument("--output", required=True, help="Fresh output directory")
-    p_hyd.add_argument("--examples-dir", default=None, help="Optional examples source")
-    p_hyd.add_argument(
-        "--output-name", default=None, help="Optional workspace filename"
-    )
-    p_hyd.add_argument("--json", action="store_true")
-    p_hyd.set_defaults(func=cmd_hydrate)
-
-    p_prov = sub.add_parser(
-        "providers", help="Inspect configured Automata providers (boundary-safe)"
-    )
-    _add_access(p_prov)
-    p_prov.add_argument(
-        "--verify",
-        action="store_true",
-        help="Check provider files, ownership, workers and adapters",
-    )
-    p_prov.add_argument("--name", help="Verify only the named provider")
-    p_prov.add_argument(
-        "--probe-blobstore",
-        metavar="STORE",
-        help="With --verify, write and read a disposable test object. The object remains in the store.",
-    )
-    p_prov.add_argument(
-        "--via", help="Delegate provider inspection to a configured worker"
-    )
-    p_prov.add_argument("--json", action="store_true")
-    p_prov.set_defaults(func=cmd_providers)
 
     for est_act in ("push", "pull"):
         p_est_pp = est_sub.add_parser(
@@ -4365,208 +4512,26 @@ def main() -> int:
         p_est_pp.add_argument("--json", action="store_true")
         p_est_pp.set_defaults(func=cmd_estate)
 
-    p_ml = sub.add_parser(
-        "mainline",
-        help="Audit or apply guarded Git fast-forward reconciliation",
-    )
-    ml_sub = p_ml.add_subparsers(dest="mainline_action", required=True)
-    for ml_act in ("audit", "apply"):
-        p_ml_cmd = ml_sub.add_parser(
-            ml_act, help=f"{ml_act.title()} mainline reconciliation"
+    if include_workspace:
+        _configure_assemble(
+            est_sub.add_parser(
+                "assemble", help="Assemble a workspace (hydrate or estate snapshot)"
+            )
         )
-        p_ml_cmd.add_argument("repo_path")
-        p_ml_cmd.add_argument("--remote-url", default=None)
-        p_ml_cmd.add_argument("--branch", required=True)
-        p_ml_cmd.add_argument("--bundle", default=None)
-        p_ml_cmd.add_argument("--rev", default=None)
-        p_ml_cmd.add_argument("--json", action="store_true")
-        p_ml_cmd.set_defaults(func=cmd_mainline)
+        _configure_hydrate(
+            est_sub.add_parser(
+                "hydrate", help="Hydrate a workspace directory from a profile JSON"
+            )
+        )
+        _configure_hydrate_profile(
+            est_sub.add_parser("profile", help="Emit a workspace profile for hydrate")
+        )
 
-    land = sub.add_parser(
-        "land", help="Verify canonical revision or fast-forward with --apply"
-    )
-    land.add_argument("repo")
-    land.add_argument("revision")
-    land.add_argument("--boundary", default="oss")
-    land.add_argument("--apply", action="store_true")
-    land.add_argument(
-        "--db", type=Path, help="Private mission ledger for an advancing --apply"
-    )
-    land.add_argument("--task", help="Accepted task bound to this candidate")
-    land.add_argument(
-        "--durable-state",
-        type=Path,
-        help="Private embedded Temporal state dir for an advancing --apply",
-    )
-    land.add_argument(
-        "--mission",
-        help="Accepted durable mission ID bound to this candidate",
-    )
-    _add_access(land)
-    land.set_defaults(func=cmd_land)
 
-    p_path = sub.add_parser("path", help="Print absolute path to a repo checkout")
-    p_path.add_argument("repo")
-    _add_access(p_path)
-    p_path.set_defaults(func=cmd_path)
-
-    p_exec = sub.add_parser("exec", help="Run a command across matching repos")
-    _add_common_selection(p_exec, with_via=True)
-    p_exec.add_argument("-j", "--jobs", type=int, default=6, help="Parallel workers")
-    p_exec.set_defaults(func=_cmd_collection)
-
-    p_agt = sub.add_parser(
-        "agents",
-        help="Discover and inspect specialized Codex agents configured under agents/",
-    )
-    p_agt.add_argument("--repo", help="Filter agents matching a repository")
-    p_agt.add_argument("--boundary", help="Filter agents authorized for a boundary")
-    p_agt.add_argument("--capability", help="Filter agents declaring a capability tag")
-    p_agt.add_argument("--json", action="store_true")
-    agt_sub = p_agt.add_subparsers(dest="agents_action")
-    p_agt_show = agt_sub.add_parser("show", help="Inspect one configured agent")
-    p_agt_show.add_argument("name", help="Agent name")
-    p_agt_show.add_argument("--json", action="store_true")
-    p_agt_show.set_defaults(func=cmd_agents)
-    p_agt.set_defaults(func=cmd_agents)
-
-    p_wrk = sub.add_parser(
-        "workers",
-        help="List configured agent profiles and transport status",
-        description="Agents are discovered from the instance agents/ directory. For executable-mode agents, installed (live in workers/v1 JSON) means an executable was found on PATH. Check run receipts for execution outcomes.",
-    )
-    p_wrk.add_argument("--json", action="store_true")
-    p_wrk.set_defaults(func=cmd_workers)
-
-    p_del = sub.add_parser(
-        "delegate",
-        help="Dispatch a supervised, sanitized task to an authorized ByteDance worker",
-    )
-    _add_access(p_del)
-    p_del.add_argument(
-        "--agent",
-        "--worker",
-        dest="worker",
-        required=True,
-        help="Configured agent name under agents/",
-    )
-    p_del.add_argument("--model", help="Optional model override")
-    p_del.add_argument(
-        "--effort",
-        choices=sorted(agents.VALID_EFFORTS),
-        help="Optional reasoning effort override",
-    )
-    p_del.add_argument(
-        "--sandbox",
-        choices=sorted(agents.VALID_SANDBOXES),
-        help="Sandbox policy (default from agent profile or workspace-write)",
-    )
-    p_del.add_argument(
-        "--workdir",
-        help="Optional absolute working root passed to codex exec -C",
-    )
-    p_del.add_argument(
-        "--add-dir",
-        action="append",
-        default=[],
-        help="Additional writable directory passed to codex exec --add-dir",
-    )
-    p_del.add_argument(
-        "--output-schema",
-        help="Optional JSON Schema file path for final response",
-    )
-    p_del.add_argument(
-        "--grant",
-        action="append",
-        choices=sorted(agents.VALID_GRANTS),
-        default=[],
-        help="Explicitly grant env access (ssh, kerberos, proxy) if permitted by profile",
-    )
-    p_del.add_argument(
-        "--run-id",
-        help="Unique dispatch-<32 lowercase hex> for subsequent inspect after a lost reply",
-    )
-    p_del.add_argument("--scope", default="ad-hoc", help="Short task scope label")
-    p_del.add_argument("--timeout", type=int, default=300, help="Timeout in seconds")
-    p_del.add_argument(
-        "--verify-cmd", help="Optional independent verifier shell command"
-    )
-    p_del.add_argument("--json", action="store_true")
-    p_del.set_defaults(func=cmd_delegate)
-
-    p_task = sub.add_parser(
-        "task", help="schedule and verify supervised repository tasks"
-    )
-    tasks.parser(p_task)
-    p_task.set_defaults(func=cmd_task)
-
-    p_runs = sub.add_parser("runs", help="Show supervised delegation run ledger")
-    p_runs.add_argument(
-        "--current-thread",
-        action="store_true",
-        help="Only runs launched by this Codex thread",
-    )
-    p_runs.add_argument(
-        "--include-incomplete",
-        action="store_true",
-        help="Show starts without a matching finish as unknown",
-    )
-    p_runs.add_argument(
-        "--worker",
-        action="append",
-        metavar="NAME",
-        help="Match a recorded worker name before --last (repeat for any of several)",
-    )
-    p_runs.add_argument("--last", type=int, default=20, help="Max recent runs to show")
-    p_runs.add_argument("--json", action="store_true")
-    p_runs.set_defaults(func=cmd_runs)
-
-    p_ins = sub.add_parser("inspect", help="Inspect a supervised run by ID")
-    p_ins.add_argument("run_id")
-    p_ins.add_argument("--json", action="store_true")
-    p_ins.set_defaults(func=cmd_inspect)
-
-    p_dur = sub.add_parser(
-        "durable",
-        help="Run or inspect durable agent missions via embedded tokeira-sqlite",
-    )
-    p_dur.add_argument(
-        "durable_command",
-        choices=(
-            "init",
-            "serve",
-            "run",
-            "submit",
-            "status",
-            "wait",
-            "resume",
-            "history",
-            "inspect",
-            "verify",
-            "replay",
-        ),
-    )
-    p_dur.add_argument("--state", help="Private durable state directory under runs/")
-    p_dur.add_argument(
-        "durable_args",
-        nargs=argparse.REMAINDER,
-        help="Arguments forwarded to automata-temporal",
-    )
-    p_dur.set_defaults(func=cmd_durable)
-
-    p_enf = sub.add_parser(
-        "enforce",
-        help="Audit codified Automata process invariants across repos, agents, and durable stores",
-    )
-    p_enf.add_argument("--repo", help="Optional single OSS repo name to check")
-    p_enf.add_argument("--json", action="store_true")
-    p_enf.set_defaults(func=cmd_enforce)
-
-    p_wf = sub.add_parser(
-        "workflow",
-        help="Codified end-to-end Automata durable workflow lifecycle",
-    )
-    wf_sub = p_wf.add_subparsers(dest="workflow_action", required=True)
+def _configure_workflow(
+    p: argparse.ArgumentParser, *, include_low_level: bool = False
+) -> None:
+    wf_sub = p.add_subparsers(dest="workflow_action", required=True)
 
     p_wf_prep = wf_sub.add_parser(
         "prepare",
@@ -4638,10 +4603,229 @@ def main() -> int:
     p_wf_gc.add_argument("--json", action="store_true")
     p_wf_gc.set_defaults(func=cmd_workflow)
 
+    if include_low_level:
+        _configure_durable(
+            wf_sub.add_parser(
+                "engine",
+                help="Low-level embedded tokeira-sqlite mission commands",
+            )
+        )
+        p_wf_task = wf_sub.add_parser(
+            "task", help="Schedule and verify supervised repository tasks"
+        )
+        tasks.parser(p_wf_task)
+        p_wf_task.set_defaults(func=cmd_task)
+
+
+def _normalize_blobstore_args(argv: list[str]) -> list[str]:
+    """Allow `--blobstore-arg --flag` without argparse treating --flag as an option."""
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--blobstore-arg" and i + 1 < len(argv):
+            out.append(f"--blobstore-arg={argv[i + 1]}")
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out
+
+
+def main() -> int:
+    raw_argv = sys.argv[1:]
+    trailing: list[str] = []
+    if "--" in raw_argv:
+        sep = raw_argv.index("--")
+        trailing = raw_argv[sep + 1 :]
+        raw_argv = raw_argv[:sep]
+    raw_argv = _normalize_blobstore_args(raw_argv)
+
+    parser = argparse.ArgumentParser(
+        prog="automata",
+        description="Automata engineering workspace CLI",
+    )
+    parser.add_argument("--config", help="Optional path to automata.json")
+    parser.add_argument("--manifest", help=argparse.SUPPRESS)
+    _add_access(parser, global_options=True)
+    parser.set_defaults(provider=None, provider_boundary=None)
+    parser.add_argument("--supervised-worker", help=argparse.SUPPRESS)
+    sub = parser.add_subparsers(
+        dest="command",
+        required=True,
+        metavar="{repo,agent,run,workflow,estate,check}",
+    )
+
+    # 6 visible primary nouns
+    p_repo = sub.add_parser(
+        "repo",
+        help="Manage cohort repositories (list, status, sync, update, path, exec, land, audit, mainline)",
+    )
+    repo_sub = p_repo.add_subparsers(dest="repo_action", required=True)
+    _configure_list(repo_sub.add_parser("list", help="List manifest repos"))
+    _configure_collection(
+        repo_sub.add_parser("status", help="Parallel colocated-jj status table")
+    )
+    _configure_collection(
+        repo_sub.add_parser("audit", help="Read-only offline compliance audit (JSON)")
+    )
+    _configure_collection(
+        repo_sub.add_parser(
+            "sync", help="Clone missing + fetch clean + track default bookmarks"
+        )
+    )
+    _configure_collection(
+        repo_sub.add_parser(
+            "update", help="Sync + advance empty clean @ to <default>@origin"
+        )
+    )
+    _configure_path(
+        repo_sub.add_parser("path", help="Print absolute path to a repo checkout")
+    )
+    _configure_collection(
+        repo_sub.add_parser("exec", help="Run a command across matching repos")
+    )
+    _configure_land(
+        repo_sub.add_parser(
+            "land", help="Verify canonical revision or fast-forward with --apply"
+        )
+    )
+    _configure_mainline(
+        repo_sub.add_parser(
+            "mainline", help="Audit or apply guarded Git fast-forward reconciliation"
+        )
+    )
+
+    p_agent = sub.add_parser(
+        "agent",
+        help="Discover, inspect, and launch configured agents (list, show, run, status)",
+    )
+    p_agent.add_argument("--repo", help="Filter agents matching a repository")
+    p_agent.add_argument("--boundary", help="Filter agents authorized for a boundary")
+    p_agent.add_argument(
+        "--capability", help="Filter agents declaring a capability tag"
+    )
+    p_agent.add_argument("--json", action="store_true")
+    agent_sub = p_agent.add_subparsers(dest="agent_action")
+    p_agent_list = agent_sub.add_parser("list", help="List configured agents")
+    p_agent_list.add_argument("--repo", default=argparse.SUPPRESS)
+    p_agent_list.add_argument("--boundary", default=argparse.SUPPRESS)
+    p_agent_list.add_argument("--capability", default=argparse.SUPPRESS)
+    p_agent_list.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_agent_list.set_defaults(func=cmd_agents)
+    p_agent_show = agent_sub.add_parser("show", help="Inspect one configured agent")
+    p_agent_show.add_argument("name", help="Agent name")
+    p_agent_show.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p_agent_show.set_defaults(func=cmd_agents)
+    p_agent_run = agent_sub.add_parser(
+        "run", help="Dispatch a supervised task to a configured agent"
+    )
+    _configure_delegate(p_agent_run, positional_agent=True)
+    p_agent_status = agent_sub.add_parser(
+        "status", help="List configured agent profiles and transport status"
+    )
+    p_agent_status.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS
+    )
+    p_agent_status.set_defaults(func=cmd_workers)
+    p_agent.set_defaults(func=cmd_agents)
+
+    p_run = sub.add_parser(
+        "run",
+        help="Inspect supervised run ledger and receipts (list, show)",
+    )
+    run_sub = p_run.add_subparsers(dest="run_action", required=True)
+    _configure_runs(
+        run_sub.add_parser("list", help="Show supervised delegation run ledger")
+    )
+    _configure_inspect(
+        run_sub.add_parser("show", help="Inspect a supervised run by ID")
+    )
+
+    p_wf = sub.add_parser(
+        "workflow",
+        help="Durable workflow lifecycle (prepare, run, promote, retire, gc, engine, task)",
+    )
+    _configure_workflow(p_wf, include_low_level=True)
+
+    p_est = sub.add_parser(
+        "estate",
+        help="Workspace assembly and snapshots (snapshot, resume, fork, push, pull, assemble, hydrate, profile)",
+    )
+    _configure_estate(p_est, include_workspace=True)
+
+    p_check = sub.add_parser(
+        "check",
+        help="Verify host health, process invariants, and providers",
+    )
+    p_check.add_argument("--doctor", action="store_true", help="Run doctor checks")
+    p_check.add_argument(
+        "--enforce", action="store_true", help="Run process invariant checks"
+    )
+    p_check.add_argument(
+        "--providers", action="store_true", help="Inspect configured providers"
+    )
+    p_check.add_argument("--repo", help="Optional single OSS repo name for --enforce")
+    p_check.add_argument(
+        "--boundary", default="oss", help="Boundary scope for doctor checks"
+    )
+    _add_access(p_check)
+    p_check.add_argument("--verify", action="store_true", help="Verify provider files")
+    p_check.add_argument("--name", help="Verify only the named provider")
+    p_check.add_argument(
+        "--probe-blobstore",
+        metavar="STORE",
+        help="With --providers --verify, write and read a disposable test object",
+    )
+    p_check.add_argument("--via", help="Delegate checks to a configured worker")
+    p_check.add_argument("--json", action="store_true")
+    p_check.set_defaults(func=cmd_check)
+
+    # Hidden legacy top-level aliases (kept for compatibility, omitted from -h)
+    _configure_list(sub.add_parser("list"))
+    for _col_name in ("status", "audit", "sync", "update", "exec"):
+        _configure_collection(sub.add_parser(_col_name))
+    _configure_doctor(sub.add_parser("doctor"))
+    _configure_hydrate_profile(sub.add_parser("hydrate-profile"))
+    _configure_assemble(sub.add_parser("assemble"))
+    _configure_hydrate(sub.add_parser("hydrate"))
+    _configure_providers(sub.add_parser("providers"))
+    _configure_mainline(sub.add_parser("mainline"))
+    _configure_land(sub.add_parser("land"))
+    _configure_path(sub.add_parser("path"))
+
+    p_agt_legacy = sub.add_parser("agents")
+    p_agt_legacy.add_argument("--repo")
+    p_agt_legacy.add_argument("--boundary")
+    p_agt_legacy.add_argument("--capability")
+    p_agt_legacy.add_argument("--json", action="store_true")
+    agt_legacy_sub = p_agt_legacy.add_subparsers(dest="agents_action")
+    p_agt_legacy_show = agt_legacy_sub.add_parser("show")
+    p_agt_legacy_show.add_argument("name")
+    p_agt_legacy_show.add_argument("--json", action="store_true")
+    p_agt_legacy_show.set_defaults(func=cmd_agents)
+    p_agt_legacy.set_defaults(func=cmd_agents)
+
+    p_wrk_legacy = sub.add_parser("workers")
+    p_wrk_legacy.add_argument("--json", action="store_true")
+    p_wrk_legacy.set_defaults(func=cmd_workers)
+
+    _configure_delegate(sub.add_parser("delegate"), positional_agent=False)
+    p_task_legacy = sub.add_parser("task")
+    tasks.parser(p_task_legacy)
+    p_task_legacy.set_defaults(func=cmd_task)
+    _configure_runs(sub.add_parser("runs"))
+    _configure_inspect(sub.add_parser("inspect"))
+    _configure_durable(sub.add_parser("durable"))
+    _configure_enforce(sub.add_parser("enforce"))
+
     args = parser.parse_args(raw_argv)
-    if args.command == "exec":
+    if args.command == "exec" or (
+        args.command == "repo" and getattr(args, "repo_action", None) == "exec"
+    ):
         args.cmd = trailing
-    if args.command == "delegate":
+    if args.command == "delegate" or (
+        args.command == "agent" and getattr(args, "agent_action", None) == "run"
+    ):
         args.prompt = trailing
     try:
         return args.func(args)

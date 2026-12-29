@@ -947,18 +947,21 @@ def gc_workspace(
                         estate_files += 1
                         if apply:
                             if item.is_dir() and not item.is_symlink():
-
-                                def _onexc(fn, path, _exc):
-                                    try:
-                                        os.chmod(path, 0o700)
-                                        if fn in (os.unlink, os.rmdir):
-                                            fn(path)
-                                    except OSError:
-                                        pass
-
-                                shutil.rmtree(item, onexc=_onexc)
-                                if item.exists():
-                                    shutil.rmtree(item, ignore_errors=True)
+                                try:
+                                    os.chmod(item, 0o700)
+                                except OSError:
+                                    pass
+                                for root_dir, dirs, _ in os.walk(
+                                    item, topdown=True, followlinks=False
+                                ):
+                                    for d in dirs:
+                                        dp = Path(root_dir) / d
+                                        if not dp.is_symlink():
+                                            try:
+                                                os.chmod(dp, 0o700)
+                                            except OSError:
+                                                pass
+                                shutil.rmtree(item, ignore_errors=True)
                             else:
                                 item.unlink(missing_ok=True)
     return {
