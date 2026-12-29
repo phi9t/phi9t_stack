@@ -1,0 +1,65 @@
+{
+  "archive_qualification": "passed",
+  "archive_sha256": "7a39e3a75cf3ce4ffe50fb1683a94ed99985497d65ad2f63e4b3651135436fdb",
+  "assets": {
+    "RELEASE-NOTES.md": {
+      "bytes": 1229,
+      "sha256": "86ef36d6f37f67f9a4a673659f4d765d0ce25a6925d1ad29206483fc5b5828f9"
+    },
+    "SHA256SUMS": {
+      "bytes": 97,
+      "sha256": "8c73ff15f15e2bee0d83f0dc06445a273ceab9364aaed0eb9b6480d6c986a2d9"
+    },
+    "phi9t_stack-0.1.0-rc.10.tar.gz": {
+      "bytes": 402866,
+      "sha256": "7a39e3a75cf3ce4ffe50fb1683a94ed99985497d65ad2f63e4b3651135436fdb"
+    },
+    "release.json": {
+      "bytes": 43464,
+      "sha256": "5fdd1cf2485ee7c47821f961d3a50e108ba604326b70229d7fa05ada4eafe384"
+    }
+  },
+  "durable_engine": {
+    "binary": "/Users/bytedance/automata/tools/bin/automata-temporal",
+    "crate": "durable/automata-temporal",
+    "engine": "tokeira-sqlite",
+    "rust_tests": "3 passed (DAG+replay, SIGKILL recovery, uncertain dispatch block+resume)"
+  },
+  "limits": [
+    "Prerelease. Local reproducible build, verify, qualify, unpack, and full-profile local install/verify completed.",
+    "Single-owner macOS ARM64 SQLite durable engine; no distributed failover."
+  ],
+  "local_install_targets": {
+    "/Users/bytedance/.agents": {
+      "backup": "6c0a4ff485184eacaa86ab371709e679",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.claude": {
+      "backup": "5b85c4475ebe439fb86d946c903711d3",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.gemini": {
+      "backup": "37a4d5be025843c598dfc011bd7429fa",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.local/share/paimon-isolated/home/.agents": {
+      "backup": "176f313e67814f9fbf85d33fad6c2706",
+      "profile": "full",
+      "verified": true
+    }
+  },
+  "prerelease": true,
+  "reproducible_builds": 2,
+  "source_commit": "8e3e8a39a6e1701dc4287b6dbaab64710aa01b0c",
+  "source_gate": {
+    "status": "passed",
+    "tests": 296,
+    "vignette_worker_estates": "passed"
+  },
+  "source_tree": "f2920cb690b1f3ed018f27ed980dd44df89d2f05",
+  "tag": "v0.1.0-rc.10",
+  "version": "0.1.0-rc.10"
+}
