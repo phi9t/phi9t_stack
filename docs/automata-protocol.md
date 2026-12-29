@@ -466,3 +466,18 @@ ancestry. It does not push. Run the same command without `--apply` to
 verify the resulting checkout. A pending staging bookmark fails audit.
 Retire task copies only after checking other heads, untracked evidence
 and active users. The command does not delete workspaces.
+
+### Reconcile a lost delegate reply
+
+For an assignment without a task ledger, generate a fresh opaque run ID before
+launch. Save it with the assignment. Use `dispatch-` followed by 32 lowercase
+hexadecimal digits, for example a random UUID without its hyphens. Pass it as
+`delegate --run-id "$ID"`. If the connection drops use
+`automata inspect "$ID" --json`, including from a new thread.
+
+One private directory reserves the ID in this instance. Concurrent or repeated
+claims refuse a second launch, even after completion. Keep the directory for
+the entire reconciliation period. A missing or partial record requires checking
+the original attempt and its effects. The reservation does not exclude another
+instance or another ID from changing the same external target. Coordinated work
+already has a stable task ID and an attempt ledger.

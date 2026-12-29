@@ -1335,6 +1335,7 @@ def _run_supervised_delegation(
     accept_result: Callable[[Path, dict[str, Any]], None] | None = None,
     task: tasks.Attempt | None = None,
     grants: set[str] | None = None,
+    caller_run_id: str | None = None,
     effort: str | None = None,
     sandbox: str | None = None,
     workdir: Path | None = None,
@@ -1409,13 +1410,30 @@ def _run_supervised_delegation(
     launch = replace(launch, oss_roots=oss_roots)
 
     runs_dir = cfg.config.runs_dir
-    run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{worker}-{uuid.uuid4().hex[:6]}"
+    if caller_run_id is not None and not re.fullmatch(
+        r"dispatch-[0-9a-f]{32}", caller_run_id
+    ):
+        return refusal("expected dispatch- followed by 32 lowercase hexadecimal digits")
+    run_id = (
+        caller_run_id
+        or f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{worker}-{uuid.uuid4().hex[:6]}"
+    )
     run_dir = _checked_child(runs_dir, run_id, "run_id")
     effective_prompt = prompt_builder(run_dir) if prompt_builder is not None else prompt
     if launch.prompt_text:
         effective_prompt = f"{launch.prompt_text}\n\n{effective_prompt}"
 
-    run_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+    # The directory is the reservation. A dropped caller may inspect its own
+    # key, but no caller may start another process under an existing identity.
+    try:
+        run_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+    except FileExistsError:
+        if caller_run_id is None:
+            raise
+        return {
+            **refusal("run already reserved; inspect the original attempt"),
+            "run_id": run_id,
+        }
     run_identity = run_dir.lstat()
     root, worker_env, trace = _worker_estate(run_dir, env_grants=launch.grants)
     bundle = agents.materialize_agent_bundle(launch, run_dir)
@@ -3335,6 +3353,7 @@ def cmd_delegate(args: argparse.Namespace) -> int:
         worker=args.worker,
         prompt=prompt,
         scope=args.scope,
+        caller_run_id=args.run_id,
         timeout=args.timeout,
         model=args.model,
         verify_cmd=args.verify_cmd,
@@ -4049,6 +4068,10 @@ def main() -> int:
         choices=sorted(agents.VALID_GRANTS),
         default=[],
         help="Explicitly grant env access (ssh, kerberos, proxy) if permitted by profile",
+    )
+    p_del.add_argument(
+        "--run-id",
+        help="Unique dispatch-<32 lowercase hex> for subsequent inspect after a lost reply",
     )
     p_del.add_argument("--scope", default="ad-hoc", help="Short task scope label")
     p_del.add_argument("--timeout", type=int, default=300, help="Timeout in seconds")

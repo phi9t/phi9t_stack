@@ -105,3 +105,37 @@ class WorkerEstate(Entity):
     @terminal
     def done(self):
         return self.phase in ("refused", "finished", "interrupted")
+
+
+class DispatchClaim(Entity):
+    """Three callers share one retained run directory, even after reply loss."""
+
+    callers: int = 0
+    starts: int = 0
+    refusals: int = 0
+    reserved: bool = False
+    lost: bool = False
+
+    @transition
+    def claim(self, lose_reply: bool):
+        require(self.callers < 3)
+        self.callers += 1
+        if self.reserved:
+            self.refusals += 1
+        else:
+            self.reserved = True
+            self.starts += 1
+            self.lost = lose_reply
+
+    @invariant
+    def one_start(self):
+        assert self.starts <= 1
+        assert self.starts + self.refusals == self.callers
+
+    @cover
+    def lost_first_reply(self):
+        return self.lost and self.refusals == 2
+
+    @terminal
+    def complete(self):
+        return self.callers == 3

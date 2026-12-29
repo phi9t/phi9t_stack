@@ -14,7 +14,7 @@ from vignette.language import compile_entity, event
 
 from models.automata.lineage import ThreadView
 from models.automata.task import TaskAcceptance
-from models.automata.worker import WorkerEstate
+from models.automata.worker import DispatchClaim, WorkerEstate
 from tests.cohort import write_agent_profile
 
 CLI = Path(__file__).resolve().parents[1] / "scripts" / "automata.py"
@@ -62,6 +62,36 @@ class Observations(unittest.TestCase):
         return self.cli("runs", "--current-thread", "--include-incomplete", "--json")[
             "runs"
         ]
+
+    def test_lost_dispatch_reply(self):
+        ir = compile_entity(DispatchClaim)
+        verify(ir, termination=True)
+        end = walk(
+            ir,
+            [
+                event(DispatchClaim.claim, lose_reply=lost)
+                for lost in (True, False, False)
+            ],
+        )["states"][-1]
+        worker = self.root / "fixture-worker"
+        worker.write_text(f"#!{sys.executable}\nprint('once')\n")
+        worker.chmod(0o700)
+        key = "dispatch-" + "d" * 32
+        args = [
+            "delegate",
+            "--agent",
+            "fixture-worker",
+            "--run-id",
+            key,
+            "--json",
+            "--",
+            "read",
+        ]
+        self.cli(*args)
+        refused = [self.cli(*args, code=2)["verdict"] for _ in range(2)]
+        self.assertEqual(end["refusals"], refused.count("refused"))
+        self.assertEqual(len(self.view()), end["starts"])
+        self.assertEqual(self.cli("inspect", key, "--json")["run_id"], key)
 
     def test_task_acceptance(self):
         ir = compile_entity(TaskAcceptance)
