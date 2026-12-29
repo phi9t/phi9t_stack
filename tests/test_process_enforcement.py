@@ -1086,6 +1086,240 @@ class ProcessEnforcementTests(unittest.TestCase):
             self.assertTrue(wt_dirty.exists())
             self.assertEqual(dirty_file.read_text(encoding="utf-8"), "do not delete\n")
 
+    def test_oversized_unknown_and_cyclic_specs_rejected_without_deleting_dirty_worktree(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, _, _, canonical = self._setup_instance(base)
+            runs = instance / "runs"
+            work = instance / "work"
+            durable = runs / "durable"
+            durable.mkdir(parents=True)
+            base_rev = _jj(
+                canonical, "log", "--no-graph", "-r", "main", "-T", "commit_id"
+            )
+
+            sentinel = instance / "temporal-was-called"
+            temporal = instance / "tools" / "bin" / "automata-temporal"
+            temporal.write_text(
+                "#!/usr/bin/env python3\n"
+                "from pathlib import Path\n"
+                f"Path({str(sentinel)!r}).write_text('called')\n"
+                "raise SystemExit(1)\n",
+                encoding="utf-8",
+            )
+            temporal.chmod(stat.S_IRWXU)
+
+            wt_dirty = work / "dirty-dag-wt"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_dirty))
+            dirty_file = wt_dirty / "dirty.txt"
+            dirty_file.write_text("do not delete\n", encoding="utf-8")
+
+            oversized_doc = {
+                "schema": "automata.durable/v1",
+                "mission_id": "m-oversized",
+                "automata_bin": str(CLI),
+                "repo": "demo",
+                "base_commit": base_rev,
+                "steps": [
+                    {
+                        "id": "author",
+                        "agent": "mod",
+                        "workdir": str(wt_dirty),
+                        "prompt": "x" * (256 * 1024 + 1024),
+                    }
+                ],
+            }
+            unknown_dep_doc = {
+                "schema": "automata.durable/v1",
+                "mission_id": "m-unknown-dep",
+                "automata_bin": str(CLI),
+                "repo": "demo",
+                "base_commit": base_rev,
+                "steps": [
+                    {
+                        "id": "author",
+                        "agent": "mod",
+                        "workdir": str(wt_dirty),
+                        "prompt": "work",
+                        "depends": ["nonexistent"],
+                    }
+                ],
+            }
+            self_dep_doc = {
+                "schema": "automata.durable/v1",
+                "mission_id": "m-self-dep",
+                "automata_bin": str(CLI),
+                "repo": "demo",
+                "base_commit": base_rev,
+                "steps": [
+                    {
+                        "id": "author",
+                        "agent": "mod",
+                        "workdir": str(wt_dirty),
+                        "prompt": "work",
+                        "depends": ["author"],
+                    }
+                ],
+            }
+            cyclic_dep_doc = {
+                "schema": "automata.durable/v1",
+                "mission_id": "m-cyclic-dep",
+                "automata_bin": str(CLI),
+                "repo": "demo",
+                "base_commit": base_rev,
+                "steps": [
+                    {
+                        "id": "step-a",
+                        "agent": "mod",
+                        "workdir": str(wt_dirty),
+                        "prompt": "work a",
+                        "depends": ["step-b"],
+                    },
+                    {
+                        "id": "step-b",
+                        "agent": "mod",
+                        "workdir": str(wt_dirty),
+                        "prompt": "work b",
+                        "depends": ["step-a"],
+                    },
+                ],
+            }
+
+            with self.assertRaises(protocol.SchemaError):
+                process._validate_mission_spec(oversized_doc)
+
+            state_dir = durable / "m-invalid-dag"
+            state_dir.mkdir(mode=0o700)
+            for label, bad_doc in (
+                ("oversized", oversized_doc),
+                ("unknown", unknown_dep_doc),
+                ("self", self_dep_doc),
+                ("cyclic", cyclic_dep_doc),
+            ):
+                spec_path = durable / f"{label}-spec.json"
+                spec_path.write_text(json.dumps(bad_doc), encoding="utf-8")
+                with self.assertRaises(protocol.SchemaError) as ctx:
+                    process.run_workflow(
+                        jj_bin=JJ_BIN,
+                        temporal_bin=temporal,
+                        env=dict(os.environ),
+                        repos_root=instance / "repos",
+                        state_dir=state_dir,
+                        spec_path=spec_path,
+                        work_dir=work,
+                        cleanup_on_failure=True,
+                    )
+                if label == "cyclic":
+                    self.assertIn("cycle", str(ctx.exception))
+
+            self.assertFalse(sentinel.exists())
+            self.assertTrue(wt_dirty.exists())
+            self.assertEqual(dirty_file.read_text(encoding="utf-8"), "do not delete\n")
+
+    def test_gc_workspace_build_targets_spares_vcs_checkout_named_cargo_target(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, _, _, canonical = self._setup_instance(base)
+            work = instance / "work"
+            wt_target = work / "demo-cargo-target"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_target))
+            keep_file = wt_target / "keep.txt"
+            keep_file.write_text("keep\n", encoding="utf-8")
+
+            result = process.gc_workspace(
+                jj_bin=JJ_BIN,
+                repos_root=instance / "repos",
+                work_dir=work,
+                runs_dir=instance / "runs",
+                repos=[{"name": "demo", "default_bookmark": "main"}],
+                apply=True,
+                build_targets=True,
+            )
+
+            self.assertTrue(wt_target.exists())
+            self.assertEqual(keep_file.read_text(encoding="utf-8"), "keep\n")
+            self.assertNotIn(str(wt_target), result["build_targets"])
+            reasons = {
+                item["path"]: item["reason"] for item in result["skipped_unlanded"]
+            }
+            self.assertEqual(reasons[str(wt_target)], "no-retirement-evidence")
+
+    def test_prepare_workflow_rejects_invalid_template_without_freezing_or_blocking_retry(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, _, _, _ = self._setup_instance(base)
+            runs = instance / "runs"
+            work = instance / "work"
+            tmpl = base / "template.json"
+            tmpl.write_text(
+                json.dumps(
+                    {
+                        "steps": [
+                            {
+                                "id": "author",
+                                "agent": "mod",
+                                "prompt": "work",
+                                "depends": ["missing-step"],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with self.assertRaises(protocol.SchemaError):
+                process.prepare_workflow(
+                    jj_bin=JJ_BIN,
+                    repos_root=instance / "repos",
+                    work_dir=work,
+                    runs_dir=runs,
+                    automata_bin=CLI,
+                    repo="demo",
+                    branch="main",
+                    mission_id="m-retry",
+                    template_path=tmpl,
+                )
+
+            spec_path = runs / "durable" / "m-retry-spec.json"
+            wt_path = work / "m-retry"
+            self.assertFalse(spec_path.exists())
+            self.assertFalse(wt_path.exists())
+
+            tmpl.write_text(
+                json.dumps(
+                    {
+                        "steps": [
+                            {
+                                "id": "author",
+                                "agent": "mod",
+                                "prompt": "work",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            prepared = process.prepare_workflow(
+                jj_bin=JJ_BIN,
+                repos_root=instance / "repos",
+                work_dir=work,
+                runs_dir=runs,
+                automata_bin=CLI,
+                repo="demo",
+                branch="main",
+                mission_id="m-retry",
+                template_path=tmpl,
+            )
+            self.assertEqual(prepared["mission_id"], "m-retry")
+            self.assertTrue(spec_path.is_file())
+            self.assertTrue((wt_path / ".jj").is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,6 +22,7 @@ _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")
 _SAFE_BM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 _NATIVE = getattr(agents, "NATIVE_CODEX", "")
+_MAX_SPEC_BYTES = 256 * 1024
 
 
 def _run(
@@ -509,9 +510,12 @@ def prepare_workflow(
             "base_commit": base_commit,
         }
     )
-    for step in raw.get("steps", []):
-        if isinstance(step, dict) and not step.get("workdir"):
-            step["workdir"] = str(workdir)
+    raw_steps = raw.get("steps")
+    if isinstance(raw_steps, list):
+        for step in raw_steps:
+            if isinstance(step, dict) and not step.get("workdir"):
+                step["workdir"] = str(workdir)
+    _validate_mission_spec(raw)
     spec_path = runs_dir / "durable" / f"{mission_id}-spec.json"
     if spec_path.is_symlink():
         raise protocol.ContainmentError("spec", "mission spec is a symlink")
@@ -694,6 +698,16 @@ _STEP_SPEC_KEYS = frozenset(
 def _validate_mission_spec(doc: object) -> dict[str, Any]:
     if not isinstance(doc, dict) or not all(isinstance(key, str) for key in doc):
         raise protocol.SchemaError("spec", "mission spec must be a JSON object")
+    try:
+        encoded_size = len(json.dumps(doc, ensure_ascii=False).encode("utf-8"))
+    except (TypeError, ValueError) as exc:
+        raise protocol.SchemaError(
+            "spec", "mission spec is not JSON-serializable"
+        ) from exc
+    if encoded_size > _MAX_SPEC_BYTES:
+        raise protocol.SchemaError(
+            "spec", f"mission spec exceeds {_MAX_SPEC_BYTES} bytes"
+        )
     unknown = set(doc) - _MISSION_SPEC_KEYS
     if unknown:
         raise protocol.SchemaError(
@@ -792,6 +806,35 @@ def _validate_mission_spec(doc: object) -> dict[str, Any]:
                 or (verify_argv and not Path(verify_argv[0]).is_absolute())
             ):
                 raise protocol.SchemaError("steps", f"step {sid} invalid verify_argv")
+    in_degree: dict[str, int] = {sid: 0 for sid in seen_ids}
+    dependents: dict[str, list[str]] = {sid: [] for sid in seen_ids}
+    for step in steps:
+        sid = step["id"]
+        seen_step_deps: set[str] = set()
+        for dep in step.get("depends", []):
+            if dep == sid:
+                raise protocol.SchemaError(
+                    "steps", f"step {sid} cannot depend on itself"
+                )
+            if dep not in seen_ids:
+                raise protocol.SchemaError(
+                    "steps", f"step {sid} depends on unknown step: {dep}"
+                )
+            if dep not in seen_step_deps:
+                seen_step_deps.add(dep)
+                dependents[dep].append(sid)
+                in_degree[sid] += 1
+    queue = [sid for sid, deg in in_degree.items() if deg == 0]
+    visited = 0
+    while queue:
+        current = queue.pop()
+        visited += 1
+        for nxt in dependents[current]:
+            in_degree[nxt] -= 1
+            if in_degree[nxt] == 0:
+                queue.append(nxt)
+    if visited != len(seen_ids):
+        raise protocol.SchemaError("steps", "mission step dependencies contain a cycle")
     return doc
 
 
@@ -809,6 +852,10 @@ def run_workflow(
     auto_promote: bool = False,
     promote_fn: Callable[[str], tuple[int, dict[str, Any]]] | None = None,
 ) -> tuple[int, dict[str, Any]]:
+    if spec_path.stat().st_size > _MAX_SPEC_BYTES:
+        raise protocol.SchemaError(
+            "spec", f"mission spec exceeds {_MAX_SPEC_BYTES} bytes"
+        )
     try:
         raw_doc = json.loads(spec_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
@@ -1131,7 +1178,12 @@ def gc_workspace(
             or candidate.name.endswith(".worktrees")
         ):
             continue
-        if build_targets and candidate.name.endswith("-cargo-target"):
+        if (
+            build_targets
+            and candidate.name.endswith("-cargo-target")
+            and not (candidate / ".jj").exists()
+            and not (candidate / ".git").exists()
+        ):
             if (
                 _run(["pgrep", "-x", "cargo"]).returncode != 0
                 and _run(["pgrep", "-x", "rustc"]).returncode != 0
