@@ -1,0 +1,65 @@
+{
+  "archive_qualification": "passed",
+  "archive_sha256": "fdeb0403cba47831128c57217b6848aba407f370e2fe0db8d9809ef386b4e609",
+  "assets": {
+    "RELEASE-NOTES.md": {
+      "bytes": 1202,
+      "sha256": "5a46224347c4ca79ac7d36e8112906e53148965c4e8854a3ad0afbb9552bf4d4"
+    },
+    "SHA256SUMS": {
+      "bytes": 97,
+      "sha256": "48f1b22d4d8742b278bbee351b721fbf98d22c4554293f4b8332ca170cccccd4"
+    },
+    "phi9t_stack-0.1.0-rc.12.tar.gz": {
+      "bytes": 403430,
+      "sha256": "fdeb0403cba47831128c57217b6848aba407f370e2fe0db8d9809ef386b4e609"
+    },
+    "release.json": {
+      "bytes": 43464,
+      "sha256": "a49e187515bc695d4652679f379e35cffd6a6c28e8a52f1c6f2f2fdbf990ea7b"
+    }
+  },
+  "durable_engine": {
+    "binary": "/Users/bytedance/automata/tools/bin/automata-temporal",
+    "crate": "durable/automata-temporal",
+    "engine": "tokeira-sqlite",
+    "rust_tests": "6 passed"
+  },
+  "limits": [
+    "Prerelease. Local reproducible build, verify, qualify, unpack, and full-profile local install/verify completed.",
+    "Single-owner macOS ARM64 SQLite durable engine; no distributed failover."
+  ],
+  "local_install_targets": {
+    "/Users/bytedance/.agents": {
+      "backup": "2e9da85659944bf09562f3f041ad18ac",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.claude": {
+      "backup": "d3748c48a43f4a1b8481a6ff979e0e6b",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.gemini": {
+      "backup": "2dede3bdbfc74f2fa4c8c434e2f90a14",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.local/share/paimon-isolated/home/.agents": {
+      "backup": "cc117c0953dd441188dba77e8f630ce9",
+      "profile": "full",
+      "verified": true
+    }
+  },
+  "prerelease": true,
+  "reproducible_builds": 2,
+  "source_commit": "f6d73c29938807834b55b3e1f9e404de45a2471c",
+  "source_gate": {
+    "status": "passed",
+    "process_enforcement_tests": 4,
+    "vignette_worker_estates": "passed (5 entities, 7 model tests)"
+  },
+  "source_tree": "7b75bdafc8d3fa95394bb0f4c32118d69eda4a14",
+  "tag": "v0.1.0-rc.12",
+  "version": "0.1.0-rc.12"
+}
