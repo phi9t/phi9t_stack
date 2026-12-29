@@ -176,3 +176,51 @@ class VerifiedLanding(unittest.TestCase):
         good = self.candidate(16)
         self.evaluate(good, accepted=True, bound=False)
         self.land(good, "--apply", *self.proof)
+
+    def interrupt(self):
+        good = self.candidate(16)
+        run = self.evaluate(good, accepted=True)
+        wrapper = self.h.root / "jj"
+        wrapper.unlink()
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            'for word in "$@"; do [ "$word" = new ] && exit 78; done\n'
+            f'exec "{self.binary}" "$@"\n'
+        )
+        wrapper.chmod(0o700)
+        result = self.retry(good, "--apply", *self.proof)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.rev("main"), good, result.stderr)
+        self.assertEqual(self.rev("@-"), self.base)
+        wrapper.unlink()
+        wrapper.symlink_to(self.binary)
+        return good, run
+
+    def retry(self, good, *args):
+        return subprocess.run(
+            [*self.h.cmd[:4], "land", "fixture", good, *args],
+            cwd=self.repo, env=self.h.env, text=True, capture_output=True, timeout=20,
+        )
+
+    def test_resume_after_bookmark_move_requires_same_evidence(self):
+        good, run = self.interrupt()
+        self.assertNotEqual(self.retry(good).returncode, 0)
+        self.assertNotEqual(self.retry(good, "--apply").returncode, 0)
+        receipt = self.h.runs / run / "receipt.json"
+        original = receipt.read_bytes()
+        receipt.write_bytes(b"{}")
+        self.assertNotEqual(self.retry(good, "--apply", *self.proof).returncode, 0)
+        self.assertEqual(self.rev("@-"), self.base)
+        receipt.write_bytes(original)
+        result = self.land(good, "--apply", *self.proof, ok=True)
+        self.assertEqual(result["acceptance"]["run_id"], run)
+        self.assertEqual(self.rev("@-"), good)
+        self.land(good, "--apply", *self.proof, ok=True)
+
+    def test_intervening_user_changes_block_resume(self):
+        good, _ = self.interrupt()
+        path = self.repo / "count"
+        path.write_text("operator edit")
+        self.assertNotEqual(self.retry(good, "--apply", *self.proof).returncode, 0)
+        self.assertEqual(path.read_text(), "operator edit")
+        self.assertEqual(self.rev("@-"), self.base)

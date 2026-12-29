@@ -3087,6 +3087,46 @@ def _land_locked(args, dest, source, branch, runs):
             )
         return old
 
+    pending = dest / ".jj" / "automata-land.pending.json"
+    if pending.exists() and args.apply:
+        intent = json.loads(pending.read_bytes())
+        base, candidate = intent["base"], intent["candidate"]
+        if not all(re.fullmatch(r"[0-9a-f]{40}", v) for v in (base, candidate)):
+            raise ValueError("invalid landing intent")
+        if not candidate.startswith(args.revision) or intent["branch"] != branch:
+            raise RuntimeError("different landing in progress")
+        proof = acceptance.authorize(args.db, args.task, runs, args.repo, base, candidate)
+        if proof != intent["decision"] or not _is_ancestor(dest, base, candidate):
+            raise RuntimeError("landing decision changed")
+        current = _rev_id(dest, branch)
+        parent = _rev_id(dest, "@-")
+        if current == candidate and parent == candidate:
+            if clean() != candidate:
+                raise RuntimeError("checkout changed")
+        else:
+            if (
+                current not in (base, candidate)
+                or parent != base
+                or not _is_empty_commit(dest, "@")
+                or _rev_id(dest, "@") != intent["checkout"]
+            ):
+                raise RuntimeError("intervening checkout change")
+            if current == base:
+                checked("bookmark", "set", branch, "-r", candidate)
+            checked("new", candidate)
+        if clean() != candidate:
+            raise RuntimeError("landing incomplete")
+        temporary = intent.get("temporary")
+        if temporary:
+            if not re.fullmatch(r"candidate/staging-[0-9a-f]{32}", temporary):
+                raise ValueError("unexpected temporary bookmark")
+            if _rev_id(dest, temporary) == candidate:
+                checked("bookmark", "delete", temporary)
+        pending.unlink()
+        print(json.dumps(dict(repo=args.repo, revision=candidate, canonical=str(dest),
+                              landed=True, acceptance=proof)))
+        return 0
+
     old = clean()
     staged = (source / ".jj").is_dir()
     if staged:
@@ -3145,10 +3185,20 @@ def _land_locked(args, dest, source, branch, runs):
         ):
             print("refusing divergent or conflicted landing", file=sys.stderr)
             return 1
+        checkout = _rev_id(dest, "@")
+        if not checkout or clean() != old:
+            raise RuntimeError("checkout changed before landing")
+        _atomic_write(pending, json.dumps(dict(
+            base=old, candidate=target, decision=decision, branch=branch,
+            checkout=checkout, temporary="candidate/" + remote if staged else None,
+        )))
         checked("bookmark", "set", branch, "-r", target)
         checked("new", target)
         if staged:
             checked("bookmark", "delete", "candidate/" + remote)
+        if clean() != target:
+            raise RuntimeError("landing incomplete")
+        pending.unlink()
     landed = clean() == target
     print(
         json.dumps(
