@@ -3,6 +3,7 @@
   "title": "Compute & Storage Substrate",
   "repos": [
     "insula",
+    "pelagos",
     "westphalia",
     "joint-dispatch",
     "armada",

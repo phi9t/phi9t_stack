@@ -1,4 +1,7 @@
-# Git workspace hygiene
+# Workspace hygiene
+
+For a managed Automata checkout, use the [Jujutsu workflow](#automata-and-jujutsu)
+below. The Git worktree and merge examples apply to Git-only projects.
 
 Use trunk/mainline-based development. Resolve the repository's actual mainline
 from its instructions and Git configuration; do not assume its name is `main`.
@@ -48,13 +51,35 @@ needed. Preserve uncommitted work and useful ignored artifacts before cleanup;
 use recoverable managed archival when available. An open task or an unlanded
 branch is not abandoned work merely because it is old.
 
-## Colocated Jujutsu (`jj`) workspaces
+## Automata and Jujutsu
 
-In colocated `.jj` + `.git` repositories, execute all repository mutations with
-`jj --no-pager` rather than raw `git` commands. Detached Git `HEAD` on the
-mainline commit is normal when the working copy `@` is empty and `@-` matches
-the tracked mainline bookmark. Create task workspaces with
-`jj workspace add --name <task> -r <mainline>@origin <path>` off a permanent
-integration clone (never directly off a pristine mirror under `repos/`), land
-linearly with `jj rebase`, `jj bookmark set`, and `jj git push`, and run
-`jj workspace forget <task>` before removing the temporary directory.
+Use Jujutsu for all repository operations on a managed host. The configured
+repository under `repos/` owns the local default bookmark. Its working copy
+should have an empty `@` with `@-` at that bookmark. Keep source edits in
+task-owned workspaces under `work/`. Treat every staging clone as temporary.
+
+1. Read the host and repository guidance. Check ownership, local status
+   and the configured default bookmark. From the clean canonical checkout
+   create a workspace with
+   `jj workspace add --no-colocate -r <local-bookmark> --name <task> <path>`.
+   The explicit flag avoids creating a linked Git worktree. Use the local
+   bookmark as the base even when it is ahead of cached upstream.
+2. In that workspace, finish the change and record its full commit ID.
+   Verify it against the exact canonical base. For an advancing landing,
+   initialize a reviewed task whose `repo`, `base` and `candidate` match
+   the repository and both full revisions. Its accepted result must carry
+   that same `candidate`. Keep the ledger and checker files in durable
+   operator-controlled storage. If the base changes, rebase only your
+   change and obtain fresh acceptance for the new pair.
+3. Apply with
+   `automata land REPO COMMIT --apply --db DB --task ID`.
+   Confirm with `automata land REPO COMMIT` and check `automata audit REPO`.
+   `local_ok` covers the canonical checkout and staging checks.
+   `bookmark_state` compares the checkout to the cached upstream bookmark.
+   A clean local advance can pass with `ahead`. Audit still fails on
+   behind, diverged, unknown or untracked state and a mismatched origin.
+   Only a separately authorized publication changes upstream.
+4. Before retirement, preserve unique work, ignored outputs and durable
+   evidence. Check for active users and dependent workspaces. Forget only
+   the integrated task workspace with `jj workspace forget <task>` before
+   removing its directory.

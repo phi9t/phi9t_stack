@@ -2231,7 +2231,46 @@ subprocess.Popen.communicate = gated_communicate
         self.assertIn("codex", names)
         self.assertEqual(len(names), 28)
 
-    def test_audit_fails_on_unsynced_bookmark_and_wrong_origin_url(self):
+    def test_profiles_cover_declared_public_repository_groups(self):
+        cohort = REPO_ROOT / "cohort"
+        entries = json.loads((cohort / "oss.json").read_text())["repos"]
+        for group in ("all", "substrate"):
+            profile = json.loads((cohort / "profiles" / f"{group}.json").read_text())
+            expected = {e["name"] for e in entries if group in {"all", e["group"]}}
+            names = profile["repos"]
+            self.assertEqual(len(names), len(set(names)))
+            self.assertEqual(expected - set(names), set())
+            self.assertNotRegex(profile["title"], r"\(\d+\)")
+
+    def test_audit_refuses_ambiguous_parents_and_untracked_origin(self):
+        self.assertEqual(self._cli("sync", "demo_oss").returncode, 0)
+        repo = self.repos_root / "demo_oss"
+
+        def jj(*args):
+            result = _run([str(JJ), "--no-pager", *args], cwd=repo, env=self.env)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        for name in ("left", "right"):
+            jj("new", "main")
+            (repo / name).write_text(name)
+            jj("bookmark", "create", name, "-r", "@")
+        jj("new", "left", "right")
+        unknown = self._cli("audit", "demo_oss")
+        self.assertEqual(unknown.returncode, 1)
+        checks = json.loads(unknown.stdout)["results"][0]["checks"]
+        self.assertFalse(checks["local_ok"])
+        self.assertIsNone(checks["head"])
+        self.assertEqual(checks["bookmark_state"], "unknown")
+
+        jj("new", "main")
+        jj("bookmark", "untrack", "main@origin")
+        untracked = self._cli("audit", "demo_oss")
+        self.assertEqual(untracked.returncode, 1)
+        checks = json.loads(untracked.stdout)["results"][0]["checks"]
+        self.assertTrue(checks["local_ok"])
+        self.assertEqual(checks["bookmark_state"], "untracked")
+
+    def test_audit_separates_local_bookmark_from_cached_upstream(self):
         bare = _make_local_origin(self.tmp, "strict_repo", "main", env=self.env)
         other_bare = _make_local_origin(self.tmp, "other_repo", "main", env=self.env)
         self.manifest.write_text(
@@ -2256,7 +2295,7 @@ subprocess.Popen.communicate = gated_communicate
         self.assertEqual(synced.returncode, 0, synced.stderr)
         repo_dir = self.repos_root / "strict_repo"
 
-        # 1. Ahead of main@origin -> audit must fail
+        # A clean commit off the local default bookmark is still unlanded.
         (repo_dir / "local.txt").write_text("ahead\n", encoding="utf-8")
         _run(
             [str(JJ), "--no-pager", "commit", "-m", "local ahead"],
@@ -2268,9 +2307,35 @@ subprocess.Popen.communicate = gated_communicate
         ahead_row = json.loads(ahead.stdout)["results"][0]
         self.assertFalse(ahead_row["ok"])
         self.assertEqual(ahead_row["checks"]["bookmark_state"], "ahead")
-        self.assertIn("main@origin is ahead", ahead_row["errors"])
+        self.assertFalse(ahead_row["checks"]["local_ok"])
+        self.assertIn(
+            "canonical checkout differs from local bookmark", ahead_row["errors"]
+        )
 
-        # 2. Diverged -> audit must fail
+        # The same checkout is valid once the local default bookmark contains it.
+        moved = _run(
+            [str(JJ), "--no-pager", "bookmark", "set", "main", "-r", "@-"],
+            cwd=repo_dir,
+            env=self.env,
+        )
+        self.assertEqual(moved.returncode, 0, moved.stderr)
+        for verb in ("audit", "status", "sync", "update"):
+            with self.subTest(verb=verb):
+                result = self._cli(verb, "strict_repo", "--json")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                row = json.loads(result.stdout)["results"][0]
+                checks = row.get("checks", row)
+                self.assertTrue(checks["local_ok"])
+                self.assertEqual(checks["bookmark_state"], "ahead")
+                self.assertEqual(checks["head"], ahead_row["checks"]["head"])
+                self.assertEqual(
+                    checks["remote_head"], ahead_row["checks"]["remote_head"]
+                )
+                self.assertNotEqual(checks["head"], checks["remote_head"])
+                self.assertEqual(row["errors"], [])
+                self.assertEqual((repo_dir / "local.txt").read_text(), "ahead\n")
+
+        # A conflicting advance in the upstream repository must still fail.
         (bare / "remote.txt").write_text("remote\n", encoding="utf-8")
         _run(
             [str(JJ), "--no-pager", "describe", "-m", "remote advance"],
@@ -2294,7 +2359,7 @@ subprocess.Popen.communicate = gated_communicate
         self.assertFalse(div_row["ok"])
         self.assertEqual(div_row["checks"]["bookmark_state"], "diverged")
 
-        # 3. Behind -> audit must fail
+        # A checkout behind upstream must still fail.
         _run(
             [str(JJ), "--no-pager", "new", "main@origin-"],
             cwd=repo_dir,
@@ -2306,7 +2371,31 @@ subprocess.Popen.communicate = gated_communicate
         self.assertFalse(beh_row["ok"])
         self.assertEqual(beh_row["checks"]["bookmark_state"], "behind")
 
-        # 4. Synced with wrong origin URL -> audit must fail
+        self.assertIn("checkout is behind cached main@origin", beh_row["errors"])
+        # Fetching cannot advance the checkout across a conflicting local bookmark.
+        update = self._cli("update", "strict_repo", "--json")
+        self.assertEqual(update.returncode, 1, update.stdout)
+        after = json.loads(update.stdout)["results"][0]
+        self.assertEqual(after["head"], beh_row["checks"]["head"])
+        self.assertNotEqual(after["action"], "updated")
+
+        # Restore the bookmark in this disposable fixture before checking the URL.
+        fixed = _run(
+            [
+                str(JJ),
+                "--no-pager",
+                "bookmark",
+                "set",
+                "main",
+                "-r",
+                "main@origin",
+                "--allow-backwards",
+            ],
+            cwd=repo_dir,
+            env=self.env,
+        )
+        self.assertEqual(fixed.returncode, 0, fixed.stderr)
+        # Synced with wrong origin URL -> audit must fail
         _run(
             [str(JJ), "--no-pager", "new", "main@origin"],
             cwd=repo_dir,
@@ -2330,6 +2419,8 @@ subprocess.Popen.communicate = gated_communicate
         wrong_row = json.loads(wrong.stdout)["results"][0]
         self.assertFalse(wrong_row["ok"])
         self.assertFalse(wrong_row["checks"]["origin_url_matches"])
+        self.assertTrue(wrong_row["checks"]["local_ok"])
+        self.assertEqual(wrong_row["checks"]["bookmark_state"], "synced")
         self.assertIn("origin url does not match manifest", wrong_row["errors"])
 
     def test_sync_single_branch_uses_jj_colocated_clone(self):

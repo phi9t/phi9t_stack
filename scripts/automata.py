@@ -488,6 +488,11 @@ def _run_jj(
 ) -> subprocess.CompletedProcess[str]:
     cmd = [_jj_exe(), "--no-pager"]
     if repo is not None:
+        # Bind workspace-local configuration and temporary metadata to the target.
+        # With -R alone, jj can still probe the invoking workspace for writes.
+        if cwd is None:
+            cwd = repo
+            repo = repo.absolute()
         cmd.extend(["-R", str(repo)])
     cmd.extend(args)
     return subprocess.run(
@@ -620,7 +625,8 @@ def _rev_id(repo_dir: Path, revset: str) -> str | None:
     )
     if p.returncode == 0:
         val = p.stdout.strip()
-        if val and "\n" not in val:
+        # Multiple parents or conflicted bookmarks concatenate IDs in this template.
+        if re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", val):
             return val
     return None
 
@@ -657,6 +663,7 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
         "linked_worktrees": 0,
         "colocated": False,
         "jj_clean": False,
+        "local_ok": False,
         "bookmark_tracked": False,
         "bookmark_state": "missing",
         "origin_scheme": "missing",
@@ -721,13 +728,15 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
     if parent_id:
         checks["head"] = parent_id[:12]
 
-    if parent_id != _rev_id(repo_dir, default_bm):
+    if not parent_id or parent_id != _rev_id(repo_dir, default_bm):
         errors.append("canonical checkout differs from local bookmark")
     staging_base = repos_root.resolve().parent / "work" / "integration" / name
     if staging_base.resolve() == staging_base and (staging_base / ".jj").is_dir():
         tip = _rev_id(staging_base, default_bm)
         if not tip or not parent_id or not _is_ancestor(repo_dir, tip, parent_id):
             errors.append("unlanded integration bookmark")
+    # Local checkout integrity is independent of upstream publication.
+    checks["local_ok"] = not errors
 
     bm_t = _run_jj(
         [
@@ -764,8 +773,13 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
                 checks["bookmark_state"] = "diverged"
         else:
             checks["bookmark_state"] = "unknown"
-        if checks["bookmark_state"] != "synced":
-            errors.append(f"{default_bm}@origin is {checks['bookmark_state']}")
+        state = checks["bookmark_state"]
+        if state == "unknown":
+            errors.append(f"cannot compare checkout to cached {default_bm}@origin")
+        elif state == "diverged":
+            errors.append(f"checkout diverged from cached {default_bm}@origin")
+        elif state == "behind":
+            errors.append(f"checkout is behind cached {default_bm}@origin")
 
     expected_url = entry.get("url")
     rem = _run_jj(["git", "remote", "list"], repo=repo_dir, timeout=30)
@@ -965,9 +979,10 @@ def _sync_one(
             parent_id
             and remote_id
             and parent_id != remote_id
+            and remote_id == _rev_id(repo_dir, default_bm)
             and _is_ancestor(repo_dir, parent_id, remote_id)
         ):
-            adv = _run_jj(["new", f"{default_bm}@origin"], repo=repo_dir, timeout=60)
+            adv = _run_jj(["new", remote_id], repo=repo_dir, timeout=60)
             if adv.returncode == 0:
                 action = "updated"
 
@@ -980,7 +995,9 @@ def _sync_one(
         "origin_scheme": scheme,
         "origin_host": host,
         "ok": audit["ok"],
+        "local_ok": audit["checks"]["local_ok"],
         "head": audit["checks"]["head"],
+        "remote_head": audit["checks"]["remote_head"],
         "bookmark_state": audit["checks"]["bookmark_state"],
         "errors": audit["errors"],
     }
@@ -1721,6 +1738,7 @@ def _repo_result(row: dict[str, Any], subcmd: str) -> dict[str, Any]:
             "git_is_file",
             "colocated",
             "jj_clean",
+            "local_ok",
             "bookmark_tracked",
             f"ssh_ok_for_{LEGACY_BOUNDARY}",
         )
@@ -1740,10 +1758,11 @@ def _repo_result(row: dict[str, Any], subcmd: str) -> dict[str, Any]:
     _require(
         isinstance(row.get("action"), str) and isinstance(row.get("error", ""), str)
     )
-    details = ("head", "bookmark_state", "origin_scheme", "origin_host")
+    _require("local_ok" not in row or type(row["local_ok"]) is bool)
+    details = ("head", "remote_head", "bookmark_state", "origin_scheme", "origin_host")
     for key in details:
         _require(row.get(key) is None or isinstance(row[key], str))
-    return _project(row, *common, "action", "error", "errors", *details)
+    return _project(row, *common, "action", "error", "errors", "local_ok", *details)
 
 
 def _validate_provider_rows(
@@ -2070,6 +2089,12 @@ def sh_quote(arg: str) -> str:
     return "'" + arg.replace("'", "'\"'\"'") + "'"
 
 
+def _local_status(checks: dict[str, Any]) -> str:
+    if "local_ok" not in checks:
+        return "-"
+    return "OK" if checks["local_ok"] else "FAIL"
+
+
 def _print_status_table(results: list[dict[str, Any]]) -> None:
     rows = []
     for r in results:
@@ -2081,13 +2106,24 @@ def _print_status_table(results: list[dict[str, Any]]) -> None:
                 r["boundary"],
                 "yes" if c["colocated"] else "NO",
                 c["head"] or "-",
+                _local_status(c),
                 c["bookmark_state"],
                 "clean" if c["jj_clean"] else "DIRTY",
                 "OK" if r["ok"] else "FAIL",
             ]
         )
     _print_table(
-        ["REPO", "GROUP", "BOUNDARY", "COLOC", "HEAD", "BOOKMARK", "WC", "STATE"],
+        [
+            "REPO",
+            "GROUP",
+            "BOUNDARY",
+            "COLOC",
+            "HEAD",
+            "LOCAL",
+            "VS CACHED ORIGIN",
+            "WC",
+            "STATE",
+        ],
         rows,
     )
     passed = sum(1 for r in results if r["ok"])
@@ -2104,6 +2140,7 @@ def _print_sync_table(results: list[dict[str, Any]]) -> None:
                 r["boundary"],
                 r["action"],
                 r.get("head") or "-",
+                _local_status(r),
                 r.get("bookmark_state") or "-",
                 "OK"
                 if r["ok"]
@@ -2111,7 +2148,16 @@ def _print_sync_table(results: list[dict[str, Any]]) -> None:
             ]
         )
     _print_table(
-        ["REPO", "GROUP", "BOUNDARY", "ACTION", "HEAD", "BOOKMARK", "RESULT"],
+        [
+            "REPO",
+            "GROUP",
+            "BOUNDARY",
+            "ACTION",
+            "HEAD",
+            "LOCAL",
+            "VS CACHED ORIGIN",
+            "RESULT",
+        ],
         rows,
     )
     passed = sum(1 for r in results if r["ok"])

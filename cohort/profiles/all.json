@@ -1,12 +1,13 @@
 {
   "name": "all",
-  "title": "All Kept Automata Repositories (42)",
+  "title": "All Automata Repositories",
   "repos": [
     "vignette",
     "phi9t_stack",
     "emacs-devx",
     "devx",
     "insula",
+    "pelagos",
     "westphalia",
     "joint-dispatch",
     "armada",
