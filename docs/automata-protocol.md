@@ -463,9 +463,16 @@ in `work/integration/REPO`, the selected revision must match its default
 bookmark. Otherwise import the candidate into the canonical repository
 first. The operation requires a clean canonical checkout and fast-forward
 ancestry. It does not push. Run the same command without `--apply` to
-verify the resulting checkout. A pending staging bookmark fails audit.
-Retire task copies only after checking other heads, untracked evidence
-and active users. The command does not delete workspaces.
+verify the resulting checkout. A pending staging default bookmark or registered
+staging workspace tip outside canonical history fails audit. Local JSON checks
+list distinct pending staging revisions in `unlanded_integration_tips`. Pending
+canonical task revisions appear separately in `unlanded_workspace_tips` and
+can coexist with a clean checkout. An empty, undescribed single-parent working
+copy represents its parent. Revision identity alone cannot prove unique content.
+
+Audit reads registered snapshots without visiting linked directories. Before
+retiring any copy check live edits, other heads, ignored and untracked evidence,
+dependent workspaces and active users. The command does not delete workspaces.
 
 ### Reconcile a lost delegate reply
 

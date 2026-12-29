@@ -492,6 +492,61 @@ with ExitStack() as stack:
         self.env["AUTOMATA_REPOS_ROOT"] = str(self.tmp / "automata/work/integration")
         self.assertNotEqual(self._cli("list").returncode, 0)
 
+    def test_audit_workspace_tips_without_moving_main(self):
+        self.assertEqual(self._cli("sync").returncode, 0)
+        repo = self.repos_root / "demo_oss"
+        stage = self.tmp / "work" / "integration" / "demo_oss"
+        stage.parent.mkdir(parents=True)
+
+        def jj(cwd, *args):
+            r = _run([str(JJ), *args], cwd=cwd, env=self.env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r.stdout.strip()
+
+        def audit(code):
+            result = self._cli("audit", "demo_oss", "--json")
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+            return json.loads(result.stdout)["results"][0]["checks"]
+
+        jj(self.tmp, "git", "clone", "--colocate", str(repo), str(stage))
+        linked = self.tmp / "linked"
+        jj(stage, "workspace", "add", "--no-colocate", "-r", "main", str(linked))
+        self.assertTrue(audit(0)["local_ok"])
+        (linked / "draft").write_text("unique")
+        jj(linked, "commit", "-m", "detached")
+        tip = jj(linked, "log", "--no-graph", "-r", "@-", "-T", "commit_id")
+        checks = audit(1)
+        self.assertFalse(checks["local_ok"])
+        self.assertEqual(checks["bookmark_state"], "synced")
+        self.assertEqual(checks["unlanded_integration_tips"], [tip])
+
+        (stage / "draft").write_text("another")
+        other = jj(stage, "log", "--no-graph", "-r", "@", "-T", "commit_id")
+        self.assertEqual(audit(1)["unlanded_integration_tips"], sorted([tip, other]))
+
+    def test_audit_reports_active_task_separately(self):
+        self.assertEqual(self._cli("sync").returncode, 0)
+        repo = self.repos_root / "demo_oss"
+        task = self.tmp / "task"
+        result = _run(
+            [str(JJ), "workspace", "add", "--no-colocate", "-r", "main", str(task)],
+            cwd=repo,
+            env=self.env,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (task / "work").write_text("keep")
+        tip = _run(
+            [str(JJ), "log", "--no-graph", "-r", "@", "-T", "commit_id"],
+            cwd=task,
+            env=self.env,
+        )
+        self.assertEqual(tip.returncode, 0, tip.stderr)
+        result = self._cli("audit", "demo_oss", "--json")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        checks = json.loads(result.stdout)["results"][0]["checks"]
+        self.assertTrue(checks["local_ok"])
+        self.assertEqual(checks["unlanded_workspace_tips"], [tip.stdout.strip()])
+
     def test_canonical_landing(self):
         self.assertEqual(self._cli("sync").returncode, 0)
         dest = self.repos_root / "demo_oss"

@@ -649,6 +649,33 @@ def _is_empty_commit(repo_dir: Path, revset: str) -> bool:
     return p.returncode == 0 and p.stdout.strip() == "EMPTY"
 
 
+def _unlanded_workspace_tips(
+    repo: Path, canonical: Path, main: str
+) -> list[str] | None:
+    # Read registered snapshots without visiting (or snapshotting) other checkouts.
+    # Only peel the ordinary empty working copy, never a merge or described change.
+    template = (
+        "if(target.empty() && target.parents().len() == 1 && !target.description() "
+        "&& !target.conflict(), target.parents().first().commit_id(), "
+        'target.commit_id()) ++ "\n"'
+    )
+    result = _run_jj(
+        ["--ignore-working-copy", "workspace", "list", "-T", template],
+        repo=repo,
+        timeout=30,
+    )
+    tips = set(result.stdout.splitlines())
+    if (
+        result.returncode
+        or not tips
+        or not all(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", tip) for tip in tips)
+    ):
+        return None
+    return sorted(
+        tip for tip in tips if tip != main and not _is_ancestor(canonical, tip, main)
+    )
+
+
 def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
     name = entry["name"]
     boundary = entry.get("boundary", "unknown")
@@ -728,13 +755,28 @@ def _audit_one(entry: dict[str, Any], repos_root: Path) -> dict[str, Any]:
     if parent_id:
         checks["head"] = parent_id[:12]
 
-    if not parent_id or parent_id != _rev_id(repo_dir, default_bm):
+    main = _rev_id(repo_dir, default_bm)
+    if not parent_id or parent_id != main:
         errors.append("canonical checkout differs from local bookmark")
+    if main:
+        # Active task workspaces are expected alongside a clean canonical checkout.
+        checks["unlanded_workspace_tips"] = _unlanded_workspace_tips(
+            repo_dir, repo_dir, main
+        )
+        if checks["unlanded_workspace_tips"] is None:
+            errors.append("cannot enumerate canonical workspace tips")
     staging_base = repos_root.resolve().parent / "work" / "integration" / name
     if staging_base.resolve() == staging_base and (staging_base / ".jj").is_dir():
         tip = _rev_id(staging_base, default_bm)
-        if not tip or not parent_id or not _is_ancestor(repo_dir, tip, parent_id):
+        if not tip or not main or not _is_ancestor(repo_dir, tip, main):
             errors.append("unlanded integration bookmark")
+        if main:
+            pending = _unlanded_workspace_tips(staging_base, repo_dir, main)
+            checks["unlanded_integration_tips"] = pending
+            if pending is None:
+                errors.append("cannot enumerate integration workspace tips")
+            elif pending:
+                errors.append("unlanded integration workspace tips")
     # Local checkout integrity is independent of upstream publication.
     checks["local_ok"] = not errors
 
