@@ -199,7 +199,11 @@ class VerifiedLanding(unittest.TestCase):
     def retry(self, good, *args):
         return subprocess.run(
             [*self.h.cmd[:4], "land", "fixture", good, *args],
-            cwd=self.repo, env=self.h.env, text=True, capture_output=True, timeout=20,
+            cwd=self.repo,
+            env=self.h.env,
+            text=True,
+            capture_output=True,
+            timeout=20,
         )
 
     def test_resume_after_bookmark_move_requires_same_evidence(self):

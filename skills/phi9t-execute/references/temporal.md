@@ -24,6 +24,16 @@ before launching `automata delegate --agent <name>`. After a crash, the runner
 reconciles against `automata runs --include-incomplete --json` and blocks on
 uncertain dispatches instead of launching duplicate agent turns.
 
+To enforce the full codified lifecycle from isolated worktree through landing
+and safe retirement:
+
+```sh
+automata workflow prepare --repo vignette --id my-mission --spec template.json --json
+automata workflow run --state "$AUTOMATA_ROOT/runs/durable/my-mission" --spec "$AUTOMATA_ROOT/runs/durable/my-mission-spec.json" --json
+automata workflow promote --repo vignette --state "$AUTOMATA_ROOT/runs/durable/my-mission" --mission my-mission --retire --json
+automata enforce --json
+```
+
 ## Local Temporal CLI development server
 
 Use this opt-in backend on a trusted macOS or Linux host. It follows Pelagos's

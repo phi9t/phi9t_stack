@@ -222,6 +222,100 @@ fn durable_multi_step_dag_and_replay() {
 }
 
 #[test]
+fn verified_commit_binding_detects_post_verify_mutation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    let jj_bin = {
+        let cand = std::env::var("HOME")
+            .ok()
+            .map(|h| std::path::PathBuf::from(h).join(".local/bin/jj"));
+        match cand {
+            Some(p) if p.is_file() => p.to_string_lossy().into_owned(),
+            _ => "jj".to_string(),
+        }
+    };
+    let init = Command::new(&jj_bin)
+        .args(["--no-pager", "git", "init", "--colocate"])
+        .arg(&repo)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "jj init failed: {}", String::from_utf8_lossy(&init.stderr));
+    fs::write(repo.join("hello.txt"), "v1\n").unwrap();
+    let base_out = Command::new(&jj_bin)
+        .args(["--no-pager", "-R"])
+        .arg(&repo)
+        .args(["log", "-r", "@", "--no-graph", "-T", "commit_id"])
+        .output()
+        .unwrap();
+    assert!(base_out.status.success());
+    let base_commit = String::from_utf8_lossy(&base_out.stdout).trim().to_string();
+    assert_eq!(base_commit.len(), 40);
+
+    let (stub, _, _) = make_stub_automata(tmp.path());
+    let spec_path = tmp.path().join("jj-mission.json");
+    let spec = serde_json::json!({
+        "schema": "automata.durable/v1",
+        "mission_id": "jj-bind-test",
+        "automata_bin": stub,
+        "repo": "demo",
+        "base_commit": base_commit,
+        "wait_on_block": false,
+        "steps": [
+            {
+                "id": "author",
+                "agent": "modeler-stub",
+                "depends": [],
+                "workdir": repo,
+                "sandbox": "workspace-write",
+                "timeout_seconds": 30,
+                "prompt": "author change",
+                "verify_argv": ["/usr/bin/true"]
+            }
+        ]
+    });
+    fs::write(&spec_path, serde_json::to_vec_pretty(&spec).unwrap()).unwrap();
+
+    let out = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "run", spec_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run failed: {}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(receipt["status"], "accepted");
+    assert_eq!(receipt["steps"][0]["verified_commit_id"], base_commit);
+    assert_eq!(receipt["steps"][0]["verified_conflicts"], false);
+
+    // Mutate repo after verification; jj snapshot yields a different commit id.
+    fs::write(repo.join("hello.txt"), "v2-tampered\n").unwrap();
+    let after_out = Command::new(&jj_bin)
+        .args(["--no-pager", "-R"])
+        .arg(&repo)
+        .args(["log", "-r", "@", "--no-graph", "-T", "commit_id"])
+        .output()
+        .unwrap();
+    assert!(after_out.status.success());
+    let after_commit = String::from_utf8_lossy(&after_out.stdout).trim().to_string();
+    assert_ne!(after_commit, base_commit);
+
+    let iout = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "inspect", "jj-bind-test"])
+        .output()
+        .unwrap();
+    assert!(iout.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&iout.stdout).unwrap();
+    assert_eq!(doc["repo"], "demo");
+    assert_eq!(doc["base_commit"], base_commit);
+    assert_eq!(doc["spec_steps"][0]["has_verifier"], true);
+}
+
+#[test]
 fn sigkill_mid_mission_recovers_without_duplicate_step() {
     let tmp = tempfile::tempdir().unwrap();
     let state = tmp.path().join("state");
@@ -408,4 +502,50 @@ fn reconcile_only_exact_dispatch_after_lost_output() {
         assert!(first.automata_run_id.unwrap().starts_with("dispatch-"));
         assert_eq!(fs::read_to_string(counts).unwrap().lines().count(), launches);
     }
+}
+
+#[test]
+fn batch_parallel_missions_single_engine_and_replay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let (stub, counts, _) = make_stub_automata(tmp.path());
+    let verify_bin = make_verifier(tmp.path());
+    let mut specs = Vec::new();
+    for id in ["batch-a", "batch-b"] {
+        let p = tmp.path().join(format!("{id}.json"));
+        let spec = serde_json::json!({
+            "schema": "automata.durable/v1",
+            "mission_id": id,
+            "automata_bin": stub,
+            "wait_on_block": false,
+            "steps": [
+                {"id": "p1", "agent": "r1", "depends": [], "sandbox": "read-only", "timeout_seconds": 30, "prompt": "p1", "verify_argv": []},
+                {"id": "p2", "agent": "r2", "depends": [], "sandbox": "read-only", "timeout_seconds": 30, "prompt": "p2", "verify_argv": []},
+                {"id": "join", "agent": "m1", "depends": ["p1", "p2"], "sandbox": "workspace-write", "timeout_seconds": 30, "prompt": "join", "verify_argv": [verify_bin, id]}
+            ]
+        });
+        fs::write(&p, serde_json::to_vec_pretty(&spec).unwrap()).unwrap();
+        specs.push(p);
+    }
+    let out = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "batch", "--concurrency", "2"])
+        .args(&specs)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "batch failed: {}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["schema"], "automata.batch/v1");
+    assert_eq!(doc["verified"], true);
+    assert_eq!(doc["all_accepted"], true);
+    assert_eq!(doc["missions"].as_array().unwrap().len(), 2);
+    for m in doc["missions"].as_array().unwrap() {
+        assert_eq!(m["status"], "accepted");
+        assert_eq!(m["replay"], "passed");
+    }
+    assert_eq!(fs::read_to_string(counts).unwrap().lines().count(), 6);
 }

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from . import agents, estate, mainline, protocol, workspace
+from . import agents, estate, mainline, process, protocol, workspace
 from .blobstore import BlobStore, LocalFilesystemBlobStore, SubprocessBlobStore
 
 __all__ = [
@@ -10,6 +10,7 @@ __all__ = [
     "agents",
     "estate",
     "mainline",
+    "process",
     "protocol",
     "workspace",
 ]

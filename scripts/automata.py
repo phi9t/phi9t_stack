@@ -8,6 +8,7 @@ import concurrent.futures
 import errno
 import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -21,7 +22,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from functools import cached_property
@@ -36,6 +37,7 @@ from automata_ops import (
     agents,
     estate,
     mainline,
+    process,
     protocol,
     tasks,
     workspace,
@@ -3131,10 +3133,37 @@ def cmd_land(args: argparse.Namespace) -> int:
 
     with (dest / ".jj" / "automata-land.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return _land_locked(args, dest, source, branch, cfg.config.runs_dir)
+        return _land_locked(
+            args,
+            dest,
+            source,
+            branch,
+            cfg.config.runs_dir,
+            _resolve_temporal_bin(cfg.config),
+        )
 
 
-def _land_locked(args, dest, source, branch, runs):
+def _land_authorize(
+    args, runs: Path, temporal_bin: Path | None, base: str, target: str
+) -> dict:
+    has_task = bool(args.db or args.task)
+    has_durable = bool(args.durable_state or args.mission)
+    if has_task and has_durable:
+        raise ValueError("cannot mix --db/--task with --durable-state/--mission")
+    if has_durable:
+        return acceptance.authorize_durable(
+            args.durable_state,
+            args.mission,
+            temporal_bin,
+            runs,
+            args.repo,
+            base,
+            target,
+        )
+    return acceptance.authorize(args.db, args.task, runs, args.repo, base, target)
+
+
+def _land_locked(args, dest, source, branch, runs, temporal_bin=None):
     def checked(*cmd: str) -> None:
         result = _run_jj(list(cmd), repo=dest, timeout=90)
         if result.returncode:
@@ -3161,7 +3190,7 @@ def _land_locked(args, dest, source, branch, runs):
             raise ValueError("invalid landing intent")
         if not candidate.startswith(args.revision) or intent["branch"] != branch:
             raise RuntimeError("different landing in progress")
-        proof = acceptance.authorize(args.db, args.task, runs, args.repo, base, candidate)
+        proof = _land_authorize(args, runs, temporal_bin, base, candidate)
         if proof != intent["decision"] or not _is_ancestor(dest, base, candidate):
             raise RuntimeError("landing decision changed")
         current = _rev_id(dest, branch)
@@ -3189,8 +3218,17 @@ def _land_locked(args, dest, source, branch, runs):
             if _rev_id(dest, temporary) == candidate:
                 checked("bookmark", "delete", temporary)
         pending.unlink()
-        print(json.dumps(dict(repo=args.repo, revision=candidate, canonical=str(dest),
-                              landed=True, acceptance=proof)))
+        print(
+            json.dumps(
+                dict(
+                    repo=args.repo,
+                    revision=candidate,
+                    canonical=str(dest),
+                    landed=True,
+                    acceptance=proof,
+                )
+            )
+        )
         return 0
 
     old = clean()
@@ -3203,11 +3241,11 @@ def _land_locked(args, dest, source, branch, runs):
         print("revision does not match the selected landing", file=sys.stderr)
         return 1
     decision = None
-    if args.apply and (target != old or args.db or args.task):
+    if args.apply and (
+        target != old or args.db or args.task or args.durable_state or args.mission
+    ):
         try:
-            decision = acceptance.authorize(
-                args.db, args.task, runs, args.repo, old, target
-            )
+            decision = _land_authorize(args, runs, temporal_bin, old, target)
         except (
             ValueError,
             OSError,
@@ -3217,7 +3255,7 @@ def _land_locked(args, dest, source, branch, runs):
             AttributeError,
         ):
             print(
-                "refusing promotion: require matching accepted --db and --task, exact base, candidate, checks and receipt",
+                "refusing promotion: require matching accepted (--db/--task or --durable-state/--mission), exact base, candidate, checks and receipt",
                 file=sys.stderr,
             )
             return 1
@@ -3254,10 +3292,19 @@ def _land_locked(args, dest, source, branch, runs):
         checkout = _rev_id(dest, "@")
         if not checkout or clean() != old:
             raise RuntimeError("checkout changed before landing")
-        _atomic_write(pending, json.dumps(dict(
-            base=old, candidate=target, decision=decision, branch=branch,
-            checkout=checkout, temporary="candidate/" + remote if staged else None,
-        )))
+        _atomic_write(
+            pending,
+            json.dumps(
+                dict(
+                    base=old,
+                    candidate=target,
+                    decision=decision,
+                    branch=branch,
+                    checkout=checkout,
+                    temporary="candidate/" + remote if staged else None,
+                )
+            ),
+        )
         checked("bookmark", "set", branch, "-r", target)
         checked("new", target)
         if staged:
@@ -3675,6 +3722,185 @@ def cmd_durable(args: argparse.Namespace) -> int:
         env["AUTOMATA_AGENTS_DIR"] = str(cfg.config.agents_dir)
     proc = subprocess.run(argv, env=env, check=False)
     return proc.returncode
+
+
+def _instance_automata_bin(cfg: Runtime) -> Path:
+    if cfg.config.instance_root is not None:
+        cand = cfg.config.instance_root / "automata"
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    return Path(__file__).resolve()
+
+
+def _durable_env(cfg: Runtime) -> dict[str, str]:
+    env = _base_env()
+    if cfg.config.instance_root is not None:
+        env["AUTOMATA_INSTANCE_ROOT"] = str(cfg.config.instance_root)
+    if cfg.config.agents_dir is not None:
+        env["AUTOMATA_AGENTS_DIR"] = str(cfg.config.agents_dir)
+    return env
+
+
+def cmd_enforce(args: argparse.Namespace) -> int:
+    cfg = _load_runtime_config(args)
+    names = [args.repo] if args.repo else None
+    repos_root, selected = _select_repos(cfg, "oss", names=names)
+    host_jj_cfg = Path.home() / ".config" / "jj" / "config.toml"
+    if not host_jj_cfg.is_file() and HOST_JJ_CONFIG.is_file():
+        host_jj_cfg = HOST_JJ_CONFIG
+    stack_dir = repos_root / "phi9t_stack"
+    ok, checks = process.enforce_checks(
+        jj_bin=_jj_exe(),
+        repos_root=repos_root,
+        repos=selected,
+        agents_dir=cfg.config.agents_dir,
+        phi9t_skills_root=REPO_ROOT / "skills",
+        runs_dir=cfg.config.runs_dir,
+        temporal_bin=_resolve_temporal_bin(cfg.config),
+        host_jj_config=host_jj_cfg,
+        parse_toml_fn=_parse_simple_toml_values,
+        stack_root=stack_dir if stack_dir.is_dir() else None,
+    )
+    if args.json:
+        print(
+            json.dumps(
+                {"schema": "automata.enforce/v1", "ok": ok, "checks": checks},
+                indent=2,
+            )
+        )
+    else:
+        _print_table(
+            ["CHECK", "STATUS", "DETAIL"],
+            [[c["check"], "OK" if c["ok"] else "FAIL", c["detail"]] for c in checks],
+        )
+    return 0 if ok else 1
+
+
+def cmd_workflow(args: argparse.Namespace) -> int:
+    cfg = _load_runtime_config(args)
+    action, jj_bin = args.workflow_action, _jj_exe()
+
+    def emit_res(obj: object) -> None:
+        print(json.dumps(obj, indent=2) if args.json else json.dumps(obj))
+
+    if action == "prepare":
+        if cfg.config.work_dir is None:
+            raise protocol.ConformanceError(
+                "work_dir", "workflow prepare requires work_dir in automata.json"
+            )
+        repos_root, (entry,) = _select_repos(cfg, "oss", names=[args.repo])
+        emit_res(
+            process.prepare_workflow(
+                jj_bin=jj_bin,
+                repos_root=repos_root,
+                work_dir=cfg.config.work_dir,
+                runs_dir=cfg.config.runs_dir,
+                automata_bin=_instance_automata_bin(cfg),
+                repo=entry["name"],
+                branch=entry.get("default_bookmark", "main"),
+                mission_id=args.id,
+                template_path=Path(args.spec).resolve(strict=True)
+                if args.spec
+                else None,
+                catalog_path=Path(args.catalog).resolve(strict=True)
+                if args.catalog
+                else None,
+                task_id=args.task_id,
+                worktree_name=args.worktree,
+                description=args.description,
+            )
+        )
+        return 0
+
+    if action == "retire":
+        if cfg.config.work_dir is None:
+            raise protocol.ConformanceError(
+                "work_dir", "workflow retire requires work_dir in automata.json"
+            )
+        repos_root, (entry,) = _select_repos(cfg, "oss", names=[args.repo])
+        emit_res(
+            process.retire_worktree(
+                jj_bin=jj_bin,
+                repos_root=repos_root,
+                work_dir=cfg.config.work_dir,
+                repo=entry["name"],
+                branch=entry.get("default_bookmark", "main"),
+                worktree=Path(args.worktree),
+                force_discard=args.force_discard,
+            )
+        )
+        return 0
+
+    temporal_bin = _resolve_temporal_bin(cfg.config)
+    if temporal_bin is None:
+        raise protocol.ConformanceError(
+            "durable_engine", "automata-temporal binary unavailable"
+        )
+    env, state_dir = (
+        _durable_env(cfg),
+        _validate_durable_state_dir(args.state, cfg.config),
+    )
+
+    if action == "run":
+        repos_root, _ = _select_repos(cfg, "oss", names=None)
+        rc, payload = process.run_workflow(
+            temporal_bin=temporal_bin,
+            env=env,
+            repos_root=repos_root,
+            state_dir=state_dir,
+            spec_path=Path(args.spec).resolve(strict=True),
+            replay_out=Path(args.replay_out) if args.replay_out else None,
+        )
+        emit_res(payload)
+        return rc
+
+    if action == "promote":
+        if cfg.config.work_dir is None:
+            raise protocol.ConformanceError(
+                "work_dir", "workflow promote requires work_dir in automata.json"
+            )
+        repos_root, (entry,) = _select_repos(cfg, "oss", names=[args.repo])
+
+        def _land(rev: str) -> int:
+            with redirect_stdout(io.StringIO()):
+                return cmd_land(
+                    argparse.Namespace(
+                        command="land",
+                        config=args.config,
+                        manifest=args.manifest,
+                        boundary="oss",
+                        allow_byted=False,
+                        allow_boundary=[],
+                        provider=None,
+                        provider_boundary=None,
+                        repo=entry["name"],
+                        revision=rev,
+                        apply=True,
+                        db=None,
+                        task=None,
+                        durable_state=state_dir,
+                        mission=args.mission,
+                    )
+                )
+
+        rc, payload = process.promote_workflow(
+            jj_bin=jj_bin,
+            temporal_bin=temporal_bin,
+            env=env,
+            repos_root=repos_root,
+            work_dir=cfg.config.work_dir,
+            repo=entry["name"],
+            branch=entry.get("default_bookmark", "main"),
+            state_dir=state_dir,
+            mission_id=args.mission,
+            worktree=Path(args.worktree) if args.worktree else None,
+            retire=args.retire,
+            land_fn=_land,
+        )
+        emit_res(payload)
+        return rc
+
+    raise protocol.SchemaError("workflow", f"unknown action: {action}")
 
 
 def cmd_task(args: argparse.Namespace) -> int:
@@ -4108,6 +4334,15 @@ def main() -> int:
         "--db", type=Path, help="Private mission ledger for an advancing --apply"
     )
     land.add_argument("--task", help="Accepted task bound to this candidate")
+    land.add_argument(
+        "--durable-state",
+        type=Path,
+        help="Private embedded Temporal state dir for an advancing --apply",
+    )
+    land.add_argument(
+        "--mission",
+        help="Accepted durable mission ID bound to this candidate",
+    )
     _add_access(land)
     land.set_defaults(func=cmd_land)
 
@@ -4259,6 +4494,68 @@ def main() -> int:
         help="Arguments forwarded to automata-temporal",
     )
     p_dur.set_defaults(func=cmd_durable)
+
+    p_enf = sub.add_parser(
+        "enforce",
+        help="Audit codified Automata process invariants across repos, agents, and durable stores",
+    )
+    p_enf.add_argument("--repo", help="Optional single OSS repo name to check")
+    p_enf.add_argument("--json", action="store_true")
+    p_enf.set_defaults(func=cmd_enforce)
+
+    p_wf = sub.add_parser(
+        "workflow",
+        help="Codified end-to-end Automata durable workflow lifecycle",
+    )
+    wf_sub = p_wf.add_subparsers(dest="workflow_action", required=True)
+
+    p_wf_prep = wf_sub.add_parser(
+        "prepare",
+        help="Create isolated colocated jj worktree and commit-bound durable mission spec",
+    )
+    p_wf_prep.add_argument("--repo", required=True)
+    p_wf_prep.add_argument("--id", required=True, help="Mission ID")
+    p_wf_prep.add_argument("--spec", help="Template mission JSON path")
+    p_wf_prep.add_argument("--catalog", help="Compact catalog JSON path")
+    p_wf_prep.add_argument("--task-id", help="Task ID inside catalog JSON")
+    p_wf_prep.add_argument("--worktree", help="Optional worktree dir name under work/")
+    p_wf_prep.add_argument("--description", help="Optional jj commit description")
+    p_wf_prep.add_argument("--json", action="store_true")
+    p_wf_prep.set_defaults(func=cmd_workflow)
+
+    p_wf_run = wf_sub.add_parser(
+        "run",
+        help="Run durable mission, export history, verify deterministic replay and store",
+    )
+    p_wf_run.add_argument("--state", required=True)
+    p_wf_run.add_argument("--spec", required=True)
+    p_wf_run.add_argument(
+        "--replay-out", help="Optional path for exported history JSON"
+    )
+    p_wf_run.add_argument("--json", action="store_true")
+    p_wf_run.set_defaults(func=cmd_workflow)
+
+    p_wf_prom = wf_sub.add_parser(
+        "promote",
+        help="Verify replay, push verified commit, land via durable gate, optionally retire",
+    )
+    p_wf_prom.add_argument("--repo", required=True)
+    p_wf_prom.add_argument("--state", required=True)
+    p_wf_prom.add_argument("--mission", required=True)
+    p_wf_prom.add_argument("--worktree", help="Optional override worktree path")
+    p_wf_prom.add_argument("--retire", action="store_true")
+    p_wf_prom.add_argument("--json", action="store_true")
+    p_wf_prom.set_defaults(func=cmd_workflow)
+
+    p_wf_ret = wf_sub.add_parser(
+        "retire",
+        help="Remove an ephemeral worktree only after verifying it is landed",
+    )
+    p_wf_ret.add_argument("--repo", required=True)
+    p_wf_ret.add_argument("--worktree", required=True)
+    p_wf_ret.add_argument("--force-discard", action="store_true")
+    p_wf_ret.add_argument("--json", action="store_true")
+    p_wf_ret.set_defaults(func=cmd_workflow)
 
     args = parser.parse_args(raw_argv)
     if args.command == "exec":

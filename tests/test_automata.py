@@ -608,11 +608,11 @@ with ExitStack() as stack:
         self.assertNotEqual(self._cli(*args, "--apply").returncode, 0)
         (dest / "local").unlink()
         self.assertFalse((dest / "change").exists())
-        for flags in [("--apply",), (), ("--apply",)]:
-            result = self._cli(*args, *flags)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(json.loads(result.stdout)["landed"])
-        self.assertEqual((dest / "change").read_text(), "verified")
+        # Promotion without accepted evidence (--db/--task or --durable-state/--mission) must fail closed.
+        refused = self._cli(*args, "--apply")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("refusing promotion", refused.stderr)
+        self.assertFalse((dest / "change").exists())
 
     def test_sync_audit_status_update_exec_and_dirty_skip(self) -> None:
         s = self._cli("sync", "--boundary", "oss", "--json")
