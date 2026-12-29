@@ -418,6 +418,209 @@ class AgentProfileAndInstanceTests(unittest.TestCase):
         self.assertIn("denies boundary", receipt["error"])
         self.assertEqual(list(self.runs.iterdir()), [])
 
+    def _native_agent(self) -> None:
+        cfg = self.instance / "automata.json"
+        hidden = {
+            "name": "hidden",
+            "boundary": "private",
+            "provider_manifest": "hidden/source.json",
+            "authorized_workers": ["other"],
+        }
+        _write_json(cfg, dict(json.loads(cfg.read_text()), providers=[hidden]))
+        _write_json(
+            self.instance / "manifests" / "oss.json",
+            {
+                "repos": [
+                    {
+                        "name": "public",
+                        "boundary": "oss",
+                        "transport": "file",
+                        "url": str(self.tmp / "public"),
+                    }
+                ]
+            },
+        )
+        (self.repos / "public").mkdir()
+        _write_json(
+            self.agents_dir / "backends" / "native.json",
+            {
+                "name": "native",
+                "transport": "codex-native",
+                "executable": str(self.bins / "native-cli"),
+                "exec_args": ["exec", "-c", 'model_provider="sample"'],
+                "max_boundaries": ["oss"],
+                "ignore_user_config": True,
+            },
+        )
+        _write_json(
+            self.agents_dir / "native-test" / "agent.json",
+            {
+                "name": "native-test",
+                "focus": "Native OSS only",
+                "repos": ["*"],
+                "backend": "native",
+                "default_model": "sample-model",
+                "allowed_models": ["sample-model"],
+                "default_effort": "high",
+                "allowed_efforts": ["high"],
+                "default_sandbox": "read-only",
+                "allowed_sandboxes": ["read-only", "workspace-write"],
+                "boundaries": ["oss"],
+                "hermetic": {"ignore_rules": False},
+            },
+        )
+        _write_executable(
+            self.bins / "native-cli",
+            f"#!{sys.executable}\n"
+            "import sys,os,json\n"
+            "from pathlib import Path\n"
+            "argv=sys.argv[1:]\n"
+            "assert not any(k in os.environ for k in ('SSH_AUTH_SOCK','KRB5CCNAME','HTTPS_PROXY','CODEX_HOME','OPENAI_API_KEY'))\n"
+            "Path('artifacts/observed.json').write_text(json.dumps(argv))\n"
+            "report='OpenAI Codex v1.2.3\\n--------\\nworkdir: estate\\nmodel: sample-model\\nprovider: sample\\napproval: on-request\\nsandbox: read-only\\nreasoning effort: high\\nsession id: 12345678-1234-1234-1234-123456789012\\n--------\\n'\n"
+            "case=argv[-1]\n"
+            "if case == 'omitted': report=''\n"
+            "elif case == 'echo': report='user\\n'+report\n"
+            "elif case == 'workspace': report=report.replace('read-only','workspace-write [workdir]')\n"
+            "elif case != 'normal': report=report.replace(case,case+'-other')\n"
+            "print(report+'user\\n'+case,file=sys.stderr)\n"
+            "print('ok')\n",
+        )
+
+    def test_native_session_is_observed_not_assumed(self) -> None:
+        self._native_agent()
+        for case, sandbox in (
+            ("normal", "read-only"),
+            ("workspace", "workspace-write"),
+        ):
+            with self.subTest(case=case):
+                run = self._cli(
+                    "delegate",
+                    "--agent",
+                    "native-test",
+                    "--sandbox",
+                    sandbox,
+                    "--json",
+                    "--",
+                    case,
+                    env_extra={
+                        "CODEX_HOME": str(self.tmp),
+                        "OPENAI_API_KEY": "not-real",
+                    },
+                )
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                receipt = json.loads(run.stdout)
+                native = receipt["native_session"]
+                self.assertEqual(
+                    native["session_id"], "12345678-1234-1234-1234-123456789012"
+                )
+                self.assertEqual(native["effort"], "high")
+                self.assertEqual(native["provider"], "sample")
+                self.assertEqual(native["sandbox"], sandbox)
+                argv = json.loads(
+                    (
+                        Path(receipt["run_dir"]) / "estate/artifacts/observed.json"
+                    ).read_text()
+                )
+                self.assertIn("--ignore-user-config", argv)
+                self.assertIn("--strict-config", argv)
+                self.assertNotIn("--ignore-rules", argv)
+                self.assertIn("--ephemeral", argv)
+                self.assertEqual(argv[-2:], ["--", case])
+                permissions = next(
+                    a for a in argv if a.startswith("permissions.automata.filesystem=")
+                )
+                self.assertIn(str(self.repos / "public"), permissions)
+                self.assertNotIn('":root"', permissions)
+                self.assertNotIn("hidden", permissions)
+
+    def test_native_session_refuses_an_unverified_success(self) -> None:
+        self._native_agent()
+        for case in (
+            "omitted",
+            "echo",
+            "sample-model",
+            "provider: sample",
+            "high",
+            "read-only",
+            "on-request",
+            "session id",
+        ):
+            with self.subTest(case=case):
+                run = self._cli(
+                    "delegate", "--agent", "native-test", "--json", "--", case
+                )
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                receipt = json.loads(run.stdout)
+                self.assertEqual(receipt["exit_code"], 0)
+                self.assertEqual(receipt["verdict"], "verify_failed")
+                self.assertFalse(receipt["ok"])
+
+    def test_native_scope_refused_before_dispatch(self) -> None:
+        self._native_agent()
+        for flags in (
+            ("--allow-boundary", "private"),
+            ("--grant", "ssh"),
+            ("--grant", "kerberos"),
+            ("--grant", "proxy"),
+            ("--add-dir", str(self.work)),
+            ("--workdir", str(self.repos / "hidden")),
+            ("--workdir", str(self.work)),
+            ("--model", "alternate"),
+            ("--effort", "low"),
+            ("--output-schema", str(self.instance / "automata.json")),
+        ):
+            with self.subTest(flags=flags):
+                run = self._cli(
+                    "delegate",
+                    "--agent",
+                    "native-test",
+                    *flags,
+                    "--json",
+                    "--",
+                    "normal",
+                )
+                self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+                self.assertEqual(json.loads(run.stdout)["verdict"], "refused")
+        run = self._cli("providers", "--via", "native-test", "--json")
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertEqual(list(self.runs.iterdir()), [])
+
+    def test_native_task_denies_repository_absent_from_oss_catalog(self) -> None:
+        self._native_agent()
+        plan = self.tmp / "native-plan.json"
+        _write_json(
+            plan,
+            {
+                "schema": "automata.tasks/v1",
+                "tasks": [
+                    {
+                        "id": "audit",
+                        "repo": "hidden",
+                        "base": "1" * 40,
+                        "worker": "native-test",
+                        "objective": "Review",
+                        "scope": "assigned only",
+                        "checks": [
+                            {
+                                "id": "inspect",
+                                "criterion": "check",
+                                "argv": [sys.executable, "-c", "pass"],
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        cmd = ("task", "--db", str(self.tmp / "native.db"))
+        init = self._cli(*cmd, "init", str(plan))
+        self.assertEqual(init.returncode, 0, init.stdout + init.stderr)
+        run = self._cli(*cmd, "run")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(json.loads(run.stdout)["state"], "refused")
+        self.assertIn("OSS catalog", run.stdout)
+        self.assertEqual(list(self.runs.iterdir()), [])
+
     def test_task_shares_fail_closed_model_policy(self) -> None:
         plan = self.tmp / "plan.json"
         _write_json(

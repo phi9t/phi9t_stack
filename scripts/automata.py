@@ -280,6 +280,18 @@ class Runtime:
                 "worker",
                 f"worker profile denies boundary: {', '.join(sorted(denied_boundaries))}",
             )
+        if profile.transport == agents.NATIVE_CODEX:
+            agents.check_native_profile(profile)
+            # A direct OSS launch has no provider handoff. Never authorize this
+            # path for --via, a supervised provider child or a manifest override.
+            if (
+                grants is not None
+                or self.worker
+                or self.override
+                or self.manifest_override
+            ):
+                raise protocol.BoundaryDenied("worker", "native worker is OSS-only")
+            return
         for ref in self.refs:
             if ref.authorized_workers is not None:
                 if (
@@ -431,7 +443,11 @@ def _load_runtime_config(args: argparse.Namespace) -> Runtime:
         ephemeral_roots.append(runtime.config.work_dir.resolve())
     for root in (
         runtime.config.repos_root,
-        runtime.catalog.repos_root,
+        # The catalog retains the base root. Opening every provider here
+        # would read restricted inputs before worker admission.
+        replace(runtime, allowed=frozenset()).inventory[0].repos_root
+        if args.command in {"delegate", "task"}
+        else runtime.catalog.repos_root,
         runtime.config.runs_dir,
         runtime.config.oss_manifest,
         runtime.config.agents_dir,
@@ -1351,6 +1367,19 @@ def _run_supervised_delegation(
         timeout=timeout,
         verify_cmd=verify_cmd,
     )
+    oss_roots: tuple[Path, ...] = ()
+    if profile.transport == agents.NATIVE_CODEX:
+        try:
+            oss_roots = agents.native_sources(
+                profile,
+                request,
+                manifest=cfg.inventory[0],
+                task_repo=task.task["repo"] if task else None,
+                work=cfg.config.work_dir,
+                jj=_jj_exe(),
+            )
+        except protocol.ProtocolError as exc:
+            return refusal(exc.message)
     launch, err = agents.resolve_launch(
         request,
         profile=profile,
@@ -1360,6 +1389,7 @@ def _run_supervised_delegation(
     )
     if err is not None or launch is None:
         return refusal(err or "worker launch refused")
+    launch = replace(launch, oss_roots=oss_roots)
 
     runs_dir = cfg.config.runs_dir
     run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{worker}-{uuid.uuid4().hex[:6]}"
@@ -1499,7 +1529,19 @@ def _run_supervised_delegation(
         leak_flags.extend(scope_flags + model_flags)
         verify_exit: int | None = None
         verify_output = ""
-        if verify_cmd and not timed_out and exit_code == 0 and _estate_intact(handles):
+        session = agents.codex_session(raw_err)
+        matched = agents.session_agrees(launch, session)
+        if session is not None:
+            policy_meta["native_session"] = {
+                key: _sanitize_text(value)[0] for key, value in session.items()
+            }
+        if (
+            verify_cmd
+            and matched
+            and not timed_out
+            and exit_code == 0
+            and _estate_intact(handles)
+        ):
             try:
                 vp = subprocess.run(
                     verify_cmd,
@@ -1529,6 +1571,9 @@ def _run_supervised_delegation(
         verdict = "timeout"
     elif exit_code != 0:
         verdict = "failed"
+    elif not matched:
+        verdict = "verify_failed"
+        sanitized_summary = "Missing or mismatched native CLI session configuration"
     elif verify_exit is not None and verify_exit != 0:
         verdict = "verify_failed"
     else:

@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -273,6 +274,7 @@ class ResolvedLaunch:
     context_files: tuple[ContextSource, ...] = ()
     skills: tuple[SkillSource, ...] = ()
     agent_digest: str = ""
+    oss_roots: tuple[Path, ...] = ()
 
 
 def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -1326,6 +1328,196 @@ def excluded_env_keys(grants: Collection[str]) -> tuple[str, ...]:
     return tuple(excluded)
 
 
+# This transport uses the native CLI's configuration and startup report. The
+# executable, provider, model and effort belong to the instance, not the Stack.
+NATIVE_CODEX = "codex-native"
+
+
+def native_provider(args: tuple[str, ...]) -> str | None:
+    if len(args) == 3 and args[:2] == ("exec", "-c"):
+        match = re.fullmatch(r'model_provider="([A-Za-z0-9_.-]+)"', args[2])
+        if match:
+            return match[1]
+    return None
+
+
+def check_native_profile(profile: AgentProfile) -> None:
+    if (
+        profile.boundaries != {"oss"}
+        or profile.grants != GrantPolicy()
+        or profile.codex_home_env
+        or profile.discovery.mode != "executable"
+        or not Path(profile.executable).is_absolute()
+        or not native_provider(profile.exec_args)
+        or profile.default_effort is None
+        or not profile.repos
+        or profile.hermetic
+        != HermeticPolicy(ignore_user_config=True, ignore_rules=False)
+    ):
+        raise protocol.BoundaryDenied("worker", "invalid native OSS execution policy")
+
+
+def native_sources(
+    profile: AgentProfile,
+    request: ExecutionRequest,
+    *,
+    manifest: protocol.Manifest,
+    task_repo: str | None,
+    work: Path | None,
+    jj: str,
+) -> tuple[Path, ...]:
+    """Admit only named public sources, never a path guessed from a prompt."""
+    repos = manifest.repos_root
+    names = {
+        r.name
+        for r in manifest.repos
+        if r.boundary == "oss" and ("*" in profile.repos or r.name in profile.repos)
+    }
+    if not repos or (task_repo is not None and task_repo not in names):
+        raise protocol.BoundaryDenied(
+            "repo", "task repository is outside the OSS catalog"
+        )
+    if request.add_dirs or request.grants:
+        raise protocol.BoundaryDenied(
+            "worker", "native OSS worker denies extra directories and grants"
+        )
+    roots = tuple(
+        repos / name
+        for name in sorted(names)
+        if (task_repo is None or name == task_repo)
+        and not (repos / name).is_symlink()
+        and (repos / name).is_dir()
+    )
+    cwd = request.workdir
+    if cwd is not None:
+        if cwd in roots:
+            if (request.sandbox or profile.default_sandbox) != "read-only":
+                raise protocol.BoundaryDenied(
+                    "workdir", "canonical OSS sources are read-only"
+                )
+            roots = (cwd,)
+        elif (
+            work and cwd.is_relative_to(work) and cwd != work and ".." not in cwd.parts
+        ):
+            # Query only the approved repositories. Never inspect an unknown
+            # checkout to infer its origin or trust a folder name.
+            for repo in roots:
+                if not (repo / ".jj").is_dir():
+                    continue
+                try:
+                    listing = subprocess.run(
+                        [
+                            jj,
+                            "--ignore-working-copy",
+                            "--no-pager",
+                            "-R",
+                            str(repo),
+                            "workspace",
+                            "list",
+                            "-T",
+                            'root ++ "\n"',
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=5,
+                        check=True,
+                    )
+                except (OSError, subprocess.SubprocessError, UnicodeError):
+                    continue
+                if str(cwd) in listing.stdout.splitlines() and cwd.resolve() == cwd:
+                    roots = (repo,)
+                    break
+            else:
+                raise protocol.BoundaryDenied("workdir", "no registered OSS workspace")
+        else:
+            raise protocol.BoundaryDenied(
+                "workdir", "expected an assigned OSS workspace"
+            )
+    schema = request.output_schema
+    if schema is not None and not any(
+        schema.is_relative_to(root) and schema.resolve() == schema
+        for root in (*roots, cwd)
+        if root is not None
+    ):
+        raise protocol.BoundaryDenied(
+            "output_schema", "schema outside assigned OSS sources"
+        )
+    return roots
+
+
+def _native_permissions(
+    launch: ResolvedLaunch, bundle: MaterializedBundle | None
+) -> list[str]:
+    # The stock read-only and workspace-write modes allow reading the whole
+    # host. Use their respective write policy with a limited read set instead.
+    filesystem = {
+        ":minimal": "read",
+        ":workspace_roots": "write" if launch.sandbox == "workspace-write" else "read",
+    }
+    for root in launch.oss_roots:
+        filesystem[str(root)] = "read"
+    if bundle is not None:
+        filesystem[str(bundle.root)] = "read"
+    entries = ", ".join(
+        f'{json.dumps(k, ensure_ascii=False)} = "{v}"' for k, v in filesystem.items()
+    )
+    return [
+        "-c",
+        'default_permissions="automata"',
+        "-c",
+        "permissions.automata.filesystem={" + entries + "}",
+        "-c",
+        'approval_policy="on-request"',
+    ]
+
+
+def codex_session(stderr: str) -> dict[str, str] | None:
+    """Project only the CLI configuration preamble, never prompt or response text."""
+    prefix = ("\n" + stderr[:8192]).partition("\nuser\n")[0].partition("\ncodex\n")[0]
+    start = re.search(r"(?m)^OpenAI Codex v([0-9][\w.+-]*)\n--------\n", prefix)
+    if not start:
+        return None
+    body, end, _ = prefix[start.end() :].partition("\n--------")
+    if not end:
+        return None
+    fields: dict[str, str] = {}
+    for line in body.splitlines():
+        key, sep, value = line.partition(": ")
+        if not sep or key in fields:
+            return None
+        fields[key] = value
+    result = {"cli_version": start[1]}
+    for key in ("model", "provider", "approval", "reasoning effort"):
+        value = fields.get(key, "")
+        if not re.fullmatch(r"[a-zA-Z0-9_./:-]{1,128}", value):
+            return None
+        result["effort" if key == "reasoning effort" else key] = value
+    sandbox = fields.get("sandbox", "")
+    if not re.fullmatch(r"(read-only|workspace-write)(?: \[[^\n]*\])?", sandbox):
+        return None
+    result["sandbox"] = sandbox.split()[0]
+    identity = fields.get("session id", "")
+    if not re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", identity):
+        return None
+    result["session_id"] = identity
+    return result
+
+
+def session_agrees(launch: ResolvedLaunch, session: Mapping[str, str] | None) -> bool:
+    if launch.transport != NATIVE_CODEX:
+        return True
+    return session is not None and all(
+        session.get(key) == value
+        for key, value in {
+            "provider": native_provider(launch.exec_args),
+            "model": launch.model,
+            "effort": launch.effort,
+            "sandbox": launch.sandbox,
+            "approval": "on-request",
+        }.items()
+    )
+
+
 def build_codex_exec_args(
     launch: ResolvedLaunch,
     *,
@@ -1335,10 +1527,11 @@ def build_codex_exec_args(
     worker_env: Mapping[str, str] | None = None,
     bundle: MaterializedBundle | None = None,
 ) -> list[str]:
-    args: list[str] = [
-        "--sandbox",
-        launch.sandbox,
-    ]
+    args = (
+        _native_permissions(launch, bundle)
+        if launch.transport == NATIVE_CODEX
+        else ["--sandbox", launch.sandbox]
+    )
     if launch.ephemeral:
         args.append("--ephemeral")
     args.extend(["--color", "never", "--skip-git-repo-check"])
@@ -1412,6 +1605,8 @@ def build_codex_exec_args(
                 ]
             )
 
+    if launch.transport == NATIVE_CODEX:
+        args.append("--")
     args.append(prompt)
     return args
 
