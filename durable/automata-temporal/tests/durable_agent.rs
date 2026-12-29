@@ -1,0 +1,376 @@
+//! Integration tests for automata-temporal: DAG execution, SIGKILL recovery,
+//! uncertain dispatch blocking/resume, mTLS detached clients, and SDK replay.
+use automata_temporal::journal::{MissionSpec, StepState, load_step, save_step};
+use std::{
+    fs::{self, OpenOptions},
+    io::{BufRead, BufReader},
+    os::unix::fs::PermissionsExt,
+    os::unix::process::ExitStatusExt,
+    path::Path,
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+fn bin_path() -> &'static str {
+    env!("CARGO_BIN_EXE_automata-temporal")
+}
+
+fn write_exec(path: &Path, body: &str) {
+    fs::write(path, body).expect("write script");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod script");
+}
+
+fn make_stub_automata(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let counts = dir.join("counts.log");
+    let runs_db = dir.join("runs.jsonl");
+    let stub = dir.join("stub-automata");
+    let body = format!(
+        r#"#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+
+COUNTS = pathlib.Path({counts:?})
+RUNS = pathlib.Path({runs_db:?})
+MODE = os.environ.get("STUB_MODE", "normal")
+READY = os.environ.get("STUB_READY")
+FAIL_ONCE_STEP = os.environ.get("STUB_FAIL_ONCE")
+
+args = sys.argv[1:]
+cmd = args[0]
+
+def load_runs():
+    if not RUNS.exists():
+        return []
+    return [json.loads(line) for line in RUNS.read_text().splitlines() if line.strip()]
+
+if cmd == "runs":
+    print(json.dumps({{"runs": load_runs()}}))
+    sys.exit(0)
+
+if cmd == "inspect":
+    rid = args[1]
+    for r in load_runs():
+        if r["run_id"] == rid:
+            print(json.dumps({{"run_id": rid, "receipt": r}}))
+            sys.exit(0)
+    print(json.dumps({{"error": "missing"}}))
+    sys.exit(2)
+
+if cmd == "delegate":
+    scope = args[args.index("--scope") + 1]
+    agent = args[args.index("--agent") + 1]
+    with COUNTS.open("a") as f:
+        f.write(f"{{scope}}\n")
+    run_id = f"run-{{scope}}"
+    if MODE == "kill_after_publish" and "step2" in scope and READY:
+        rec = {{
+            "run_id": run_id,
+            "scope": scope,
+            "agent": agent,
+            "backend": "stub-backend",
+            "agent_digest": "deadbeef" * 8,
+            "verdict": "ok",
+            "sanitized_summary": "published before crash",
+        }}
+        with RUNS.open("a") as f:
+            f.write(json.dumps(rec) + "\n")
+        pathlib.Path(READY).write_text(run_id)
+        time.sleep(60)
+    if FAIL_ONCE_STEP and FAIL_ONCE_STEP in scope and scope.endswith("-a1"):
+        rec = {{
+            "run_id": run_id,
+            "scope": scope,
+            "agent": agent,
+            "backend": "stub-backend",
+            "agent_digest": "deadbeef" * 8,
+            "verdict": "failed",
+            "error": "simulated failure",
+        }}
+        with RUNS.open("a") as f:
+            f.write(json.dumps(rec) + "\n")
+        print(json.dumps(rec))
+        sys.exit(1)
+    rec = {{
+        "run_id": run_id,
+        "scope": scope,
+        "agent": agent,
+        "backend": "stub-backend",
+        "agent_digest": "cafebabe" * 8,
+        "verdict": "ok",
+        "sanitized_summary": f"done {{scope}}",
+    }}
+    with RUNS.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+    print(json.dumps(rec))
+    sys.exit(0)
+
+sys.exit(2)
+"#,
+        counts = counts.to_string_lossy(),
+        runs_db = runs_db.to_string_lossy(),
+    );
+    write_exec(&stub, &body);
+    (stub, counts, runs_db)
+}
+
+fn make_verifier(dir: &Path) -> std::path::PathBuf {
+    let script = dir.join("stub-verify");
+    write_exec(&script, "#!/usr/bin/env bash\necho verified:$1\nexit 0\n");
+    script
+}
+
+fn write_spec(path: &Path, mission_id: &str, automata_bin: &Path, verify_bin: &Path, wait_on_block: bool) {
+    let spec = serde_json::json!({
+        "schema": "automata.durable/v1",
+        "mission_id": mission_id,
+        "automata_bin": automata_bin,
+        "wait_on_block": wait_on_block,
+        "steps": [
+            {
+                "id": "step2",
+                "agent": "reviewer-stub",
+                "depends": ["step1"],
+                "sandbox": "read-only",
+                "timeout_seconds": 30,
+                "prompt": "review step1 output",
+                "verify_argv": [verify_bin, "step2"]
+            },
+            {
+                "id": "step1",
+                "agent": "modeler-stub",
+                "depends": [],
+                "sandbox": "workspace-write",
+                "timeout_seconds": 30,
+                "prompt": "author step1",
+                "verify_argv": [verify_bin, "step1"]
+            }
+        ]
+    });
+    fs::write(path, serde_json::to_vec_pretty(&spec).unwrap()).unwrap();
+    // Sanity-check topological ordering locally.
+    let (loaded, _) = MissionSpec::load_file(path).unwrap();
+    let names: Vec<_> = loaded.ordered_steps().unwrap().into_iter().map(|s| s.id).collect();
+    assert_eq!(names, vec!["step1", "step2"]);
+}
+
+struct ChildGuard(Child);
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn durable_multi_step_dag_and_replay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let (stub, counts, _) = make_stub_automata(tmp.path());
+    let verify_bin = make_verifier(tmp.path());
+    let spec = tmp.path().join("mission.json");
+    write_spec(&spec, "dag-test", &stub, &verify_bin, false);
+
+    let out = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "run", spec.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "run failed: {}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(receipt["status"], "accepted");
+    assert_eq!(receipt["steps"][0]["step_id"], "step1");
+    assert_eq!(receipt["steps"][1]["step_id"], "step2");
+    assert_eq!(receipt["steps"][0]["verify_passed"], true);
+    assert_eq!(receipt["steps"][1]["verify_passed"], true);
+
+    let log = fs::read_to_string(&counts).unwrap();
+    let lines: Vec<_> = log.lines().collect();
+    assert_eq!(lines, vec!["durable-dag-test-step1-a1", "durable-dag-test-step2-a1"]);
+
+    let vout = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "verify"])
+        .output()
+        .unwrap();
+    assert!(vout.status.success(), "verify failed: {}", String::from_utf8_lossy(&vout.stderr));
+
+    let hout = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "history", "dag-test"])
+        .output()
+        .unwrap();
+    assert!(hout.status.success(), "history failed: {}", String::from_utf8_lossy(&hout.stderr));
+    let hist = tmp.path().join("history.json");
+    fs::write(&hist, &hout.stdout).unwrap();
+
+    let rout = Command::new(bin_path())
+        .args(["replay", hist.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(rout.status.success(), "replay failed: {}", String::from_utf8_lossy(&rout.stderr));
+}
+
+#[test]
+fn sigkill_mid_mission_recovers_without_duplicate_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let ready = tmp.path().join("ready");
+    let (stub, counts, _) = make_stub_automata(tmp.path());
+    let verify_bin = make_verifier(tmp.path());
+    let spec = tmp.path().join("mission.json");
+    write_spec(&spec, "sigkill-test", &stub, &verify_bin, false);
+
+    let mut child = ChildGuard(
+        Command::new(bin_path())
+            .args(["--state", state.to_str().unwrap(), "run", spec.to_str().unwrap()])
+            .env("STUB_MODE", "kill_after_publish")
+            .env("STUB_READY", &ready)
+            .spawn()
+            .unwrap(),
+    );
+    let start = Instant::now();
+    while !ready.exists() {
+        assert!(child.0.try_wait().unwrap().is_none(), "child exited before ready");
+        assert!(start.elapsed() < Duration::from_secs(30), "ready timeout");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    child.0.kill().unwrap();
+    let status = child.0.wait().unwrap();
+    assert_eq!(status.signal(), Some(9));
+
+    // Reopen and finish without re-running step1 OR duplicating step2.
+    let out = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "run", spec.to_str().unwrap()])
+        .env("STUB_MODE", "normal")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "recovery run failed: {}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(receipt["status"], "accepted");
+
+    let log = fs::read_to_string(&counts).unwrap();
+    let lines: Vec<_> = log.lines().collect();
+    assert_eq!(lines.iter().filter(|l| l.contains("step1")).count(), 1, "{lines:?}");
+    assert_eq!(lines.iter().filter(|l| l.contains("step2")).count(), 1, "{lines:?}");
+
+    let vout = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "verify"])
+        .output()
+        .unwrap();
+    assert!(vout.status.success(), "verify failed: {}", String::from_utf8_lossy(&vout.stderr));
+}
+
+#[test]
+fn uncertain_dispatch_blocks_until_explicit_retry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let (stub, counts, _) = make_stub_automata(tmp.path());
+    let verify_bin = make_verifier(tmp.path());
+    let spec = tmp.path().join("mission.json");
+    write_spec(&spec, "block-test", &stub, &verify_bin, true);
+
+    // Initialize and seed step1 as Dispatched with NO published run receipt.
+    let init_out = Command::new(bin_path())
+        .args([
+            "--state",
+            state.to_str().unwrap(),
+            "init",
+            "--address",
+            "https://127.0.0.1:17441",
+        ])
+        .output()
+        .unwrap();
+    assert!(init_out.status.success(), "{}", String::from_utf8_lossy(&init_out.stderr));
+    let (loaded, sha) = MissionSpec::load_file(&spec).unwrap();
+    automata_temporal::journal::persist_mission_if_absent(&state, &loaded, &sha).unwrap();
+    let mut s1 = load_step(&state, "block-test", "step1").unwrap();
+    s1.state = StepState::Dispatched;
+    s1.scope = Some("durable-block-test-step1-a1".to_string());
+    save_step(&state, &s1).unwrap();
+
+    // Start mTLS server + worker.
+    let mut srv = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "serve"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(srv.stdout.take().unwrap());
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    assert!(line.contains("serving"), "unexpected serve line: {line}");
+    let _srv_guard = ChildGuard(srv);
+
+    let sub = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "submit", spec.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(sub.status.success(), "{}", String::from_utf8_lossy(&sub.stderr));
+
+    // Wait until workflow observes blocked_step == step1.
+    let start = Instant::now();
+    loop {
+        let st = Command::new(bin_path())
+            .args(["--state", state.to_str().unwrap(), "status", "block-test"])
+            .output()
+            .unwrap();
+        assert!(st.status.success());
+        let doc: serde_json::Value = serde_json::from_slice(&st.stdout).unwrap();
+        if doc["progress"]["blocked_step"] == "step1" {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "did not block: {doc}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Confirm step1 was NOT auto-re-launched!
+    assert!(!counts.exists() || fs::read_to_string(&counts).unwrap().trim().is_empty());
+
+    // Explicitly authorize retry on step1 and resume.
+    let res = Command::new(bin_path())
+        .args([
+            "--state",
+            state.to_str().unwrap(),
+            "resume",
+            "block-test",
+            "--retry-step",
+            "step1",
+        ])
+        .output()
+        .unwrap();
+    assert!(res.status.success(), "{}", String::from_utf8_lossy(&res.stderr));
+
+    let wait_out = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "wait", "block-test"])
+        .output()
+        .unwrap();
+    assert!(
+        wait_out.status.success(),
+        "wait failed: {}\n{}",
+        String::from_utf8_lossy(&wait_out.stdout),
+        String::from_utf8_lossy(&wait_out.stderr)
+    );
+    let receipt: serde_json::Value = serde_json::from_slice(&wait_out.stdout).unwrap();
+    assert_eq!(receipt["status"], "accepted");
+    assert_eq!(receipt["steps"][0]["attempt"], 2);
+    assert_eq!(receipt["steps"][1]["attempt"], 1);
+
+    let hout = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "history", "block-test"])
+        .output()
+        .unwrap();
+    assert!(hout.status.success());
+    let hist = tmp.path().join("block-history.json");
+    let _ = OpenOptions::new().create(true).truncate(true).write(true).open(&hist).unwrap();
+    fs::write(&hist, &hout.stdout).unwrap();
+    let rout = Command::new(bin_path())
+        .args(["replay", hist.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(rout.status.success(), "replay failed: {}", String::from_utf8_lossy(&rout.stderr));
+}

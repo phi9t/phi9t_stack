@@ -1,0 +1,98 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -260,3 +260,11 @@
+ missing_debug_implementations = "deny"
+ unreachable_pub = "warn"
+ unsafe_code = "deny"
++
++[dependencies.rusqlite]
++version = "=0.43.0"
++default-features = false
++features = ["bundled"]
++
++[dependencies.tempfile]
++version = "3"
+--- a/src/memory.rs
++++ b/src/memory.rs
+@@ -31,7 +31,7 @@
+     ExecutionRef, GenerationCounter, NamespaceId, QueueKey, RequestId, RunId, RunKey, ShardEpoch,
+     ShardId, TaskKind, TransitionSeq, WorkflowId, WorkflowRuleRecord,
+ };
+-use tokio::sync::{Mutex, watch};
++use tokio::sync::watch;
+ 
+ #[cfg(test)]
+ use crate::DeliveryOrder;
+@@ -56,6 +56,7 @@
+ mod preparation;
+ #[cfg(test)]
+ mod preparation_tests;
++mod sqlite;
+ mod successor;
+ #[cfg(test)]
+ pub(crate) mod successor_tests;
+@@ -115,7 +116,7 @@
+ /// visible in tests and keeps the dev store aligned with the architecture docs.
+ #[derive(Clone)]
+ pub struct InMemoryStore {
+-    inner: Arc<Mutex<StoreState>>,
++    inner: Arc<sqlite::AuthorityMutex>,
+     placement_ready: Arc<AtomicBool>,
+     /// Outbound readiness as last computed under `inner`'s lock. Runtime
+     /// construction checks readiness without waiting for that lock, so it reads
+@@ -663,7 +664,7 @@
+         };
+         let outbound_ready = outbound_upgrade::ready(&state);
+         Self {
+-            inner: Arc::new(Mutex::new(state)),
++            inner: Arc::new(sqlite::AuthorityMutex::new(state)),
+             placement_ready: Arc::new(AtomicBool::new(true)),
+             outbound_ready: Arc::new(AtomicBool::new(outbound_ready)),
+             lease_duration: None,
+@@ -785,19 +786,24 @@
+     /// writes no extension, so its snapshot is byte-identical to one written by
+     /// Tokeira 0.2.0–0.5.1 (activity-heartbeat-time, Requirement 7).
+     pub async fn snapshot(&self) -> Result<Vec<u8>, SnapshotError> {
+-        let (doc, extension) = {
+-            let store = self.inner.lock().await;
+-            if store.runs.values().any(|run| {
+-                run.outbound.as_ref().is_some_and(|outbound| {
+-                    outbound.version != tokeira_kernel::OUTBOUND_STATE_VERSION
+-                })
+-            }) {
+-                return Err(SnapshotError::Extension(
+-                    "unsupported outbound state version",
+-                ));
+-            }
+-            (SnapshotDoc::capture(&store), snapshot_extension(&store)?)
+-        };
++        let (doc, extension) = Self::capture_snapshot(&*self.inner.lock().await)?;
++        Self::encode_snapshot(doc, extension)
++    }
++
++    fn capture_snapshot(store: &StoreState) -> Result<(SnapshotDoc, Vec<u8>), SnapshotError> {
++        if store.runs.values().any(|run| {
++            run.outbound
++                .as_ref()
++                .is_some_and(|outbound| outbound.version != tokeira_kernel::OUTBOUND_STATE_VERSION)
++        }) {
++            return Err(SnapshotError::Extension(
++                "unsupported outbound state version",
++            ));
++        }
++        Ok((SnapshotDoc::capture(store), snapshot_extension(store)?))
++    }
++
++    fn encode_snapshot(doc: SnapshotDoc, extension: Vec<u8>) -> Result<Vec<u8>, SnapshotError> {
+         let mut bytes =
+             postcard::to_allocvec(&SNAPSHOT_FORMAT_VERSION).map_err(SnapshotError::Encode)?;
+         bytes.extend_from_slice(&postcard::to_allocvec(&doc).map_err(SnapshotError::Encode)?);
+@@ -918,7 +924,7 @@
+             .collect();
+         let outbound_ready = outbound_upgrade::ready(&state);
+         Ok(Self {
+-            inner: Arc::new(Mutex::new(state)),
++            inner: Arc::new(sqlite::AuthorityMutex::new(state)),
+             placement_ready: Arc::new(AtomicBool::new(false)),
+             outbound_ready: Arc::new(AtomicBool::new(outbound_ready)),
+             lease_duration: None,

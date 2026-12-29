@@ -2386,12 +2386,20 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     free_gib = du.free / (1024**3)
     add("disk_free_gib", free_gib >= 5.0, f"{free_gib:.1f} GiB free")
 
+    temporal_bin = _resolve_temporal_bin(cfg.config)
+    durable_info: dict[str, Any] = {
+        "available": temporal_bin is not None,
+        "binary": str(temporal_bin) if temporal_bin is not None else None,
+        "engine": "tokeira-sqlite",
+    }
+
     ok = all(c["ok"] for c in checks)
     if args.json:
         report_data: dict[str, Any] = {
             "schema": "automata.doctor/v1",
             "ok": ok,
             "checks": checks,
+            "durable_engine": durable_info,
         }
         if cfg.worker:
             report_data.update(
@@ -3269,6 +3277,154 @@ def _read_runs(
     return list(rows.values()), diagnostic
 
 
+def _resolve_temporal_bin(config: protocol.Config) -> Path | None:
+    override = os.environ.get("AUTOMATA_TEMPORAL_BIN")
+    if override:
+        cand = Path(override)
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand.resolve()
+        return None
+    if config.instance_root is not None:
+        cand = config.instance_root / "tools" / "bin" / "automata-temporal"
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+    found = shutil.which("automata-temporal")
+    if found:
+        return Path(found)
+    return None
+
+
+def _validate_durable_state_dir(raw: str, config: protocol.Config) -> Path:
+    path = Path(raw)
+    if not path.is_absolute():
+        raise protocol.ContainmentError("state", "durable --state must be absolute")
+    if ".." in path.parts:
+        raise protocol.ContainmentError(
+            "state", "durable --state must not contain '..'"
+        )
+    if path.exists() and path.is_symlink():
+        raise protocol.ContainmentError(
+            "state", "durable --state must not be a symlink"
+        )
+    # Reject symlink ancestors between existing parent and root.
+    cur = path
+    while not cur.exists():
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    if cur.is_symlink() or cur.resolve() != _absolute_root(cur):
+        raise protocol.ContainmentError(
+            "state", "durable --state has a symlink ancestor"
+        )
+    if config.instance_root is not None:
+        runs_root = (config.instance_root / "runs").resolve()
+        resolved = (
+            cur.resolve() / path.relative_to(cur) if cur != path else cur.resolve()
+        )
+        if not resolved.is_relative_to(runs_root):
+            raise protocol.ContainmentError(
+                "state",
+                "durable --state must reside under the instance runs/ directory",
+            )
+    return path
+
+
+def cmd_durable(args: argparse.Namespace) -> int:
+    cfg = _load_runtime_config(args)
+    temporal_bin = _resolve_temporal_bin(cfg.config)
+    if temporal_bin is None:
+        print(
+            json.dumps(
+                {
+                    "schema": "automata.error/v1",
+                    "error": "durable_engine_unavailable",
+                    "message": "automata-temporal binary not found; set AUTOMATA_TEMPORAL_BIN or install under tools/bin/automata-temporal",
+                }
+            ),
+            file=sys.stderr,
+        )
+        return 2
+
+    subcmd = args.durable_command
+    if subcmd == "replay":
+        if len(args.durable_args) != 1:
+            print(
+                json.dumps(
+                    {
+                        "schema": "automata.error/v1",
+                        "error": "invalid_arguments",
+                        "message": "durable replay requires a single history JSON path",
+                    }
+                ),
+                file=sys.stderr,
+            )
+            return 2
+        argv = [str(temporal_bin), "replay", args.durable_args[0]]
+    else:
+        state_val: str | None = args.state
+        forwarded: list[str] = []
+        raw_rest = list(args.durable_args)
+        idx = 0
+        while idx < len(raw_rest):
+            tok = raw_rest[idx]
+            if tok == "--state":
+                if idx + 1 >= len(raw_rest) or state_val is not None:
+                    print(
+                        json.dumps(
+                            {
+                                "schema": "automata.error/v1",
+                                "error": "invalid_arguments",
+                                "message": "durable --state requires exactly one directory path",
+                            }
+                        ),
+                        file=sys.stderr,
+                    )
+                    return 2
+                state_val = raw_rest[idx + 1]
+                idx += 2
+                continue
+            if tok.startswith("--state="):
+                if state_val is not None:
+                    print(
+                        json.dumps(
+                            {
+                                "schema": "automata.error/v1",
+                                "error": "invalid_arguments",
+                                "message": "durable --state specified more than once",
+                            }
+                        ),
+                        file=sys.stderr,
+                    )
+                    return 2
+                state_val = tok.split("=", 1)[1]
+                idx += 1
+                continue
+            forwarded.append(tok)
+            idx += 1
+        if not state_val:
+            print(
+                json.dumps(
+                    {
+                        "schema": "automata.error/v1",
+                        "error": "invalid_arguments",
+                        "message": f"durable {subcmd} requires --state DIR",
+                    }
+                ),
+                file=sys.stderr,
+            )
+            return 2
+        state_dir = _validate_durable_state_dir(state_val, cfg.config)
+        argv = [str(temporal_bin), "--state", str(state_dir), subcmd, *forwarded]
+
+    env = _base_env()
+    if cfg.config.instance_root is not None:
+        env["AUTOMATA_INSTANCE_ROOT"] = str(cfg.config.instance_root)
+    if cfg.config.agents_dir is not None:
+        env["AUTOMATA_AGENTS_DIR"] = str(cfg.config.agents_dir)
+    proc = subprocess.run(argv, env=env, check=False)
+    return proc.returncode
+
+
 def cmd_task(args: argparse.Namespace) -> int:
     cfg = _load_runtime_config(args)
 
@@ -3806,6 +3962,34 @@ def main() -> int:
     p_ins.add_argument("run_id")
     p_ins.add_argument("--json", action="store_true")
     p_ins.set_defaults(func=cmd_inspect)
+
+    p_dur = sub.add_parser(
+        "durable",
+        help="Run or inspect durable agent missions via embedded tokeira-sqlite",
+    )
+    p_dur.add_argument(
+        "durable_command",
+        choices=(
+            "init",
+            "serve",
+            "run",
+            "submit",
+            "status",
+            "wait",
+            "resume",
+            "history",
+            "inspect",
+            "verify",
+            "replay",
+        ),
+    )
+    p_dur.add_argument("--state", help="Private durable state directory under runs/")
+    p_dur.add_argument(
+        "durable_args",
+        nargs=argparse.REMAINDER,
+        help="Arguments forwarded to automata-temporal",
+    )
+    p_dur.set_defaults(func=cmd_durable)
 
     args = parser.parse_args(raw_argv)
     if args.command == "exec":

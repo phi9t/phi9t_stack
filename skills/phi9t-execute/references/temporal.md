@@ -1,5 +1,31 @@
 # Run a local Temporal mission
 
+## Embedded Pelagos `tokeira-sqlite` backend (`automata durable`)
+
+On hosts where `automata-temporal` is built from `durable/automata-temporal`
+and installed under `<AUTOMATA_ROOT>/tools/bin/automata-temporal`, use the
+single-process embedded SQLite Temporal engine without running a separate
+Temporal CLI server:
+
+```sh
+automata durable run --state "$AUTOMATA_ROOT/runs/durable/my-mission" mission.json
+automata durable status --state "$AUTOMATA_ROOT/runs/durable/my-mission" my-mission
+automata durable inspect --state "$AUTOMATA_ROOT/runs/durable/my-mission" my-mission
+automata durable verify --state "$AUTOMATA_ROOT/runs/durable/my-mission"
+automata durable history --state "$AUTOMATA_ROOT/runs/durable/my-mission" my-mission > history.json
+automata durable replay history.json
+```
+
+Each mission keeps its own private `0700` state directory containing
+`controller.json` (self-signed loopback mTLS credentials), `workflow.sqlite`
+(WAL + `synchronous=FULL` Tokeira store), and `journal/` (immutable mission
+specs and per-step attempt/receipt journals). Dispatched intent is fsynced
+before launching `automata delegate --agent <name>`. After a crash, the runner
+reconciles against `automata runs --include-incomplete --json` and blocks on
+uncertain dispatches instead of launching duplicate agent turns.
+
+## Local Temporal CLI development server
+
 Use this opt-in backend on a trusted macOS or Linux host. It follows Pelagos's
 [local SQLite pattern](https://github.com/phi9t/pelagos/blob/750386b4e941ee5ec88ce2091ec9ea4538bba7c5/embedded-go/README.md).
 The [Temporal CLI development server](https://docs.temporal.io/cli/command-reference/server#start-dev)
