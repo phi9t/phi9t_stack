@@ -1,7 +1,7 @@
 //! Replayable Temporal workflow and idempotent hermetic Automata step activities.
 use crate::journal::{
-    Error, MAX_SUMMARY_CHARS, StepJournal, StepSpec, StepState, bounded_text, load_mission,
-    load_step, random_token_hex, save_step,
+    Error, MAX_SUMMARY_CHARS, StepJournal, StepSpec, StepState, bounded_head_tail, bounded_text,
+    load_mission, load_step, random_token_hex, save_step,
 };
 use futures::future::join_all;
 use serde::{Deserialize, Serialize};
@@ -287,10 +287,17 @@ impl AutomataActivities {
                 j.state = StepState::Verifying;
                 save_step(&self.state, &j).map_err(|e| permanent(e.to_string()))?;
                 let mut vcmd = Command::new(&spec.verify_argv[0]);
-                vcmd.args(&spec.verify_argv[1..]).current_dir(spec.workdir.as_deref().map(Path::new).unwrap_or(&self.state));
-                let (vcode, vout, verr) = run_command_with_heartbeat(&ctx, vcmd, Duration::from_secs(600)).await?;
+                vcmd.args(&spec.verify_argv[1..])
+                    .current_dir(spec.workdir.as_deref().map(Path::new).unwrap_or(&self.state))
+                    .env_remove("AUTOMATA_INSTANCE_ROOT")
+                    .env_remove("AUTOMATA_AGENTS_DIR")
+                    .env_remove("AUTOMATA_TEMPORAL_BIN")
+                    .env_remove("AUTOMATA_CONFIG")
+                    .env_remove("AUTOMATA_MANIFEST");
+                let verify_timeout = Duration::from_secs(spec.timeout_seconds.max(900));
+                let (vcode, vout, verr) = run_command_with_heartbeat(&ctx, vcmd, verify_timeout).await?;
                 j.verify_exit_code = vcode;
-                j.verify_output = Some(bounded_text(&if verr.trim().is_empty() { vout } else { format!("{vout}\n{verr}") }, MAX_SUMMARY_CHARS));
+                j.verify_output = Some(bounded_head_tail(&if verr.trim().is_empty() { vout } else { format!("{vout}\n{verr}") }, MAX_SUMMARY_CHARS));
                 if vcode == Some(0) {
                     if let Some(wd) = &spec.workdir {
                         match capture_jj_verified_commit(Path::new(wd)).await {

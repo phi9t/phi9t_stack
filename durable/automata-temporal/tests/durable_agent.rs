@@ -549,3 +549,94 @@ fn batch_parallel_missions_single_engine_and_replay() {
     }
     assert_eq!(fs::read_to_string(counts).unwrap().lines().count(), 6);
 }
+
+#[test]
+fn verify_argv_does_not_inherit_automata_env() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let (stub, _, _) = make_stub_automata(tmp.path());
+    let checker = tmp.path().join("check-env.sh");
+    fs::write(
+        &checker,
+        "#!/bin/sh\nfor k in AUTOMATA_INSTANCE_ROOT AUTOMATA_AGENTS_DIR AUTOMATA_TEMPORAL_BIN AUTOMATA_CONFIG AUTOMATA_MANIFEST; do\n  eval \"v=\\${$k-__UNSET__}\"\n  if [ \"$v\" != \"__UNSET__\" ]; then echo \"LEAK:$k=$v\"; exit 1; fi\ndone\necho ENV_CLEAN\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&checker).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&checker, perms).unwrap();
+
+    let spec = tmp.path().join("env-mission.json");
+    let doc = serde_json::json!({
+        "schema": "automata.durable/v1",
+        "mission_id": "env-isolation",
+        "automata_bin": stub,
+        "wait_on_block": false,
+        "steps": [
+            {"id": "s1", "agent": "r1", "depends": [], "sandbox": "read-only", "timeout_seconds": 30, "prompt": "check", "verify_argv": [checker]}
+        ]
+    });
+    fs::write(&spec, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let out = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "run", spec.to_str().unwrap()])
+        .env("AUTOMATA_INSTANCE_ROOT", "/tmp/leaked-root")
+        .env("AUTOMATA_AGENTS_DIR", "/tmp/leaked-agents")
+        .env("AUTOMATA_TEMPORAL_BIN", "/tmp/leaked-bin")
+        .env("AUTOMATA_CONFIG", "/tmp/leaked-cfg")
+        .env("AUTOMATA_MANIFEST", "/tmp/leaked-manifest")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "env check failed: {}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let step = load_step(&state, "env-isolation", "s1").unwrap();
+    assert_eq!(step.state, StepState::Accepted);
+    assert!(step.verify_output.unwrap_or_default().contains("ENV_CLEAN"));
+}
+
+#[test]
+fn verify_output_preserves_tail_marker_in_step_journal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let (stub, _, _) = make_stub_automata(tmp.path());
+    let emitter = tmp.path().join("emit-long.py");
+    fs::write(
+        &emitter,
+        "#!/usr/bin/env python3\nprint('HEAD_MARKER_START')\nprint('é' * 5200)\nprint('FAILED_TAIL_MARKER_END')\n",
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&emitter).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&emitter, perms).unwrap();
+
+    let spec = tmp.path().join("tail-mission.json");
+    let doc = serde_json::json!({
+        "schema": "automata.durable/v1",
+        "mission_id": "tail-preserve",
+        "automata_bin": stub,
+        "wait_on_block": false,
+        "steps": [
+            {"id": "s1", "agent": "r1", "depends": [], "sandbox": "read-only", "timeout_seconds": 30, "prompt": "emit", "verify_argv": [emitter]}
+        ]
+    });
+    fs::write(&spec, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let out = Command::new(bin_path())
+        .args(["--state", state.to_str().unwrap(), "run", spec.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "tail check failed: {}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let step = load_step(&state, "tail-preserve", "s1").unwrap();
+    assert_eq!(step.state, StepState::Accepted);
+    let vout = step.verify_output.unwrap();
+    assert!(vout.chars().count() <= 4096);
+    assert!(vout.contains("HEAD_MARKER_START"));
+    assert!(vout.contains("\n... [truncated] ...\n"));
+    assert!(vout.contains("FAILED_TAIL_MARKER_END"));
+}

@@ -28,6 +28,31 @@ pub fn random_token_hex() -> Result<String, Error> {
 pub fn bounded_text(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
+pub fn bounded_head_tail(text: &str, max: usize) -> String {
+    let total = text.chars().count();
+    if total <= max {
+        return text.to_string();
+    }
+    const MARKER: &str = "\n... [truncated] ...\n";
+    let marker_len = MARKER.chars().count();
+    if max <= marker_len {
+        return bounded_text(text, max);
+    }
+    let avail = max - marker_len;
+    let head_len = 1024.min(max / 4).min(avail / 2);
+    let tail_len = avail - head_len;
+    let head_end = text
+        .char_indices()
+        .nth(head_len)
+        .map(|(idx, _)| idx)
+        .unwrap_or(text.len());
+    let tail_start = text
+        .char_indices()
+        .nth(total - tail_len)
+        .map(|(idx, _)| idx)
+        .unwrap_or(text.len());
+    format!("{}{MARKER}{}", &text[..head_end], &text[tail_start..])
+}
 pub fn valid_id(v: &str) -> bool {
     !v.is_empty() && v.len() <= 96
         && v.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
@@ -291,4 +316,22 @@ pub fn verify_journals(state: &Path) -> Result<usize, Error> {
         count += 1;
     }
     Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bounded_head_tail_preserves_head_tail_and_utf8() {
+        assert_eq!(bounded_head_tail("short", 32), "short");
+        let body = "é".repeat(5200);
+        let text = format!("HEAD_START:{body}:TAIL_END");
+        let out = bounded_head_tail(&text, MAX_SUMMARY_CHARS);
+        assert!(out.chars().count() <= MAX_SUMMARY_CHARS);
+        assert!(out.starts_with("HEAD_START:"));
+        assert!(out.contains("\n... [truncated] ...\n"));
+        assert!(out.ends_with(":TAIL_END"));
+        assert!(bounded_head_tail("abcdef", 4).chars().count() <= 4);
+    }
 }
