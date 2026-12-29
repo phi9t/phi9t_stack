@@ -773,6 +773,33 @@ with ExitStack() as stack:
         self.assertEqual(success.returncode, 0, success.stdout + success.stderr)
         self.assertTrue((target / "named.code-workspace").is_file())
 
+    def test_estate_disk_budget_is_opt_in(self):
+        source, archive = self.tmp / "source", self.tmp / "archive"
+        (source / "repo").mkdir(parents=True)
+        (source / "repo/item").write_text("fixture")
+        snap = self._cli(
+            "estate", "snapshot", str(archive), str(source), "repo/item", "--json"
+        )
+        self.assertEqual(snap.returncode, 0, snap.stderr)
+        for action in ("resume", "fork"):
+            dest = self.tmp / action
+            args = ("estate", action, str(archive), str(dest), "--json")
+            for budget, message in (
+                ((str(2**80), "0"), "required="),
+                (("0", "-1"), "nonnegative"),
+            ):
+                refused = self._cli(*args, "--disk-budget-bytes", *budget)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(message, json.loads(refused.stdout)["error"])
+                self.assertFalse(dest.exists())
+            allowed = self._cli(*args, "--disk-budget-bytes", "1", "0")
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual((dest / "repo/item").read_text(), "fixture")
+        no_budget = self.tmp / "without-budget"
+        default = self._cli("estate", "resume", str(archive), str(no_budget), "--json")
+        self.assertEqual(default.returncode, 0, default.stderr)
+        self.assertEqual((no_budget / "repo/item").read_text(), "fixture")
+
     def test_pull_requires_key_with_estate_envelope(self):
         result = self._cli(
             "estate", "pull", "unused", "--store-dir", "unused", "--json"

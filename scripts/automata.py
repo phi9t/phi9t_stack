@@ -2984,23 +2984,20 @@ def cmd_estate(args: argparse.Namespace) -> int:
                 "key": key,
                 "ok": True,
             }
-        elif action == "resume":
+        elif action in ("resume", "fork"):
             key = _resolve_estate_key(archive_dir, args.key)
-            estate.resume(archive_dir, key, Path(args.dest_root))
+            materialize = estate.resume if action == "resume" else estate.fork
+            budget = (
+                tuple(args.disk_budget_bytes)
+                if args.disk_budget_bytes is not None
+                else None
+            )
+            materialize(
+                archive_dir, key, Path(args.dest_root), disk_budget_bytes=budget
+            )
             payload = {
                 "schema": "automata.estate/v1",
-                "action": "resume",
-                "archive_dir": str(archive_dir),
-                "key": key,
-                "dest_root": str(args.dest_root),
-                "ok": True,
-            }
-        elif action == "fork":
-            key = _resolve_estate_key(archive_dir, args.key)
-            estate.fork(archive_dir, key, Path(args.dest_root))
-            payload = {
-                "schema": "automata.estate/v1",
-                "action": "fork",
+                "action": action,
                 "archive_dir": str(archive_dir),
                 "key": key,
                 "dest_root": str(args.dest_root),
@@ -4489,6 +4486,13 @@ def _configure_estate(
         p_est_rf.add_argument("archive_dir")
         p_est_rf.add_argument("dest_root")
         p_est_rf.add_argument("--key", help="64-hex snapshot manifest digest")
+        p_est_rf.add_argument(
+            "--disk-budget-bytes",
+            nargs=2,
+            type=int,
+            metavar=("PEAK", "RESERVE"),
+            help="Require at least PEAK + RESERVE free bytes on the output volume before extraction",
+        )
         p_est_rf.add_argument("--json", action="store_true")
         p_est_rf.set_defaults(func=cmd_estate)
 

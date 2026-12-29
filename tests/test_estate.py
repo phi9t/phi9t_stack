@@ -8,6 +8,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.automata_ops import LocalFilesystemBlobStore, SubprocessBlobStore, estate
@@ -37,6 +38,34 @@ class EstateTest(unittest.TestCase):
             self.assertFalse((self.dest / rel).exists())
         with self.assertRaises(FileExistsError):
             estate.resume(self.store, key, self.dest)
+
+    def test_output_volume_budget(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        parent = self.root / "destination-volume"
+        parent.mkdir()
+        for operation in (estate.resume, estate.fork):
+            dest = parent / operation.__name__
+            with (
+                self.subTest(operation=operation.__name__),
+                patch.object(estate.shutil, "disk_usage", autospec=True) as usage,
+            ):
+                # A check on the source or working directory would appear to pass.
+                usage.side_effect = lambda path: SimpleNamespace(
+                    free=99 if path == parent else 1000
+                )
+                with patch.object(estate.tempfile, "TemporaryDirectory") as stage:
+                    with self.assertRaisesRegex(OSError, "required=100 available=99"):
+                        operation(self.store, key, dest, disk_budget_bytes=(60, 40))
+                    stage.assert_not_called()
+                self.assertFalse(dest.exists())
+                usage.assert_called_once_with(parent)
+                usage.side_effect = None
+                usage.return_value.free = 100  # Exact boundary admits.
+                operation(self.store, key, dest, disk_budget_bytes=(60, 40))
+                self.assertEqual((dest / "repo/model").read_text(), "repo/model")
+                self.assertEqual(
+                    (dest / "state/cursor").exists(), operation is estate.resume
+                )
 
     def test_bad_object(self):
         key = estate.snapshot(self.src, self.store, self.files)

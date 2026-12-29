@@ -216,24 +216,53 @@ def snapshot(root: Path, store: Path, paths: list[str]) -> str:
         return _install(blob, store)
 
 
-def fork(store: Path, key: str, dest: Path) -> None:
+def fork(
+    store: Path,
+    key: str,
+    dest: Path,
+    *,
+    disk_budget_bytes: tuple[int, int] | None = None,
+) -> None:
     """Materialize private source trees from a trusted snapshot, without its state or artifacts."""
     entries = {k: v for k, v in read_index(store, key).items() if k.startswith("repo/")}
     if not entries:
         raise ValueError("snapshot contains no repositories")
-    _restore(store, entries, dest, private=True)
+    _restore(store, entries, dest, private=True, disk_budget_bytes=disk_budget_bytes)
 
 
-def resume(store: Path, key: str, dest: Path) -> None:
+def resume(
+    store: Path,
+    key: str,
+    dest: Path,
+    *,
+    disk_budget_bytes: tuple[int, int] | None = None,
+) -> None:
     """Restore all selections from a trusted snapshot without advancing revisions."""
-    _restore(store, read_index(store, key), dest)
+    _restore(store, read_index(store, key), dest, disk_budget_bytes=disk_budget_bytes)
 
 
 def _restore(
-    store: Path, entries: dict[str, str], dest: Path, *, private: bool = False
+    store: Path,
+    entries: dict[str, str],
+    dest: Path,
+    *,
+    private: bool = False,
+    disk_budget_bytes: tuple[int, int] | None = None,
 ) -> None:
     if dest.exists() or dest.is_symlink():
         raise FileExistsError(dest)
+    if disk_budget_bytes is not None:
+        peak, reserve = disk_budget_bytes
+        if peak < 0 or reserve < 0:
+            raise ValueError("disk budget peak and reserve bytes must be nonnegative")
+        # Both staging and the published destination occupy this filesystem.
+        # Point-in-time admission only: this is not a reservation or a quota.
+        required = peak + reserve
+        available = shutil.disk_usage(dest.parent).free
+        if available < required:
+            raise OSError(
+                f"insufficient output-volume bytes: required={required} available={available}"
+            )
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         root = Path(tmp) / "workspace"
         for name in LAYOUT:
