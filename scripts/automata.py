@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 from automata_ops import (
     LocalFilesystemBlobStore,
     SubprocessBlobStore,
+    acceptance,
     agents,
     estate,
     mainline,
@@ -2955,10 +2956,10 @@ def cmd_land(args: argparse.Namespace) -> int:
 
     with (dest / ".jj" / "automata-land.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return _land_locked(args, dest, source, branch)
+        return _land_locked(args, dest, source, branch, cfg.config.runs_dir)
 
 
-def _land_locked(args, dest, source, branch):
+def _land_locked(args, dest, source, branch, runs):
     def checked(*cmd: str) -> None:
         result = _run_jj(list(cmd), repo=dest, timeout=90)
         if result.returncode:
@@ -2986,6 +2987,25 @@ def _land_locked(args, dest, source, branch):
     if not target or len(target) != 40 or not target.startswith(args.revision):
         print("revision does not match the selected landing", file=sys.stderr)
         return 1
+    decision = None
+    if args.apply and (target != old or args.db or args.task):
+        try:
+            decision = acceptance.authorize(
+                args.db, args.task, runs, args.repo, old, target
+            )
+        except (
+            ValueError,
+            OSError,
+            sqlite3.Error,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ):
+            print(
+                "refusing promotion: require matching accepted --db and --task, exact base, candidate, checks and receipt",
+                file=sys.stderr,
+            )
+            return 1
     if args.apply and target != old:
         if staged:
             remote = "staging-" + uuid.uuid4().hex
@@ -3023,7 +3043,13 @@ def _land_locked(args, dest, source, branch):
     landed = clean() == target
     print(
         json.dumps(
-            dict(repo=args.repo, revision=target, canonical=str(dest), landed=landed)
+            dict(
+                repo=args.repo,
+                revision=target,
+                canonical=str(dest),
+                landed=landed,
+                acceptance=decision,
+            )
         )
     )
     return 0 if landed else 1
@@ -3849,6 +3875,10 @@ def main() -> int:
     land.add_argument("revision")
     land.add_argument("--boundary", default="oss")
     land.add_argument("--apply", action="store_true")
+    land.add_argument(
+        "--db", type=Path, help="Private mission ledger for an advancing --apply"
+    )
+    land.add_argument("--task", help="Accepted task bound to this candidate")
     _add_access(land)
     land.set_defaults(func=cmd_land)
 

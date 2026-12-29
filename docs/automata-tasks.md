@@ -171,3 +171,31 @@ actually delivered. Use authorized workers for restricted source and
 approved sanitized evidence for host checks. This command grants no
 provider access and does not allocate workspaces, merge, publish, roll back
 external effects or run a separate Temporal service.
+
+## Land an accepted candidate
+
+For a local promotion, finish the proposed commit in a task workspace first.
+Use its full immutable 40-digit ID as the task's `candidate`, the current
+canonical bookmark as `base`, and the manifest name as `repo`. Have a trusted
+checker read the candidate itself, compare the diff with its scope, and test
+the behavior. The worker must return the same full ID in `result.json` under
+`candidate`. A review without a candidate can still complete as an ordinary task.
+
+```sh
+"$AUTOMATA" task --db "$DB" show "$ID"
+"$AUTOMATA" land "$REPO" "$CANDIDATE" --apply --db "$DB" --task "$ID"
+"$AUTOMATA" land "$REPO" "$CANDIDATE"
+```
+
+An advancing apply needs an accepted task. Under the repository lock the CLI
+checks the plan and current base, the frozen result, direct prerequisite
+identities, checker identities, full rule report and supervisor receipt.
+The returned `acceptance` links the administrative decision to the mission,
+task, attempt and run. Save that JSON with the delivery evidence. A read-only
+landing query only reports where the local bookmark points. A repeat apply
+on the same tip makes no new commit. If main advances, rebase onto the new
+base and review the new candidate in a new mission.
+
+The operator owns the ledger and verification environment. A consistently
+rewritten operator database, a weak test or direct changes made outside this
+CLI are outside this guarantee. Publication and deployment are separate steps.
