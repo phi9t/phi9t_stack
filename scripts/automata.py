@@ -3317,14 +3317,14 @@ def _validate_durable_state_dir(raw: str, config: protocol.Config) -> Path:
             "state", "durable --state has a symlink ancestor"
         )
     if config.instance_root is not None:
-        runs_root = (config.instance_root / "runs").resolve()
+        runs_root = _absolute_root(config.runs_dir)
         resolved = (
             cur.resolve() / path.relative_to(cur) if cur != path else cur.resolve()
         )
         if not resolved.is_relative_to(runs_root):
             raise protocol.ContainmentError(
                 "state",
-                "durable --state must reside under the instance runs/ directory",
+                "durable --state must reside under the configured runs directory",
             )
     return path
 

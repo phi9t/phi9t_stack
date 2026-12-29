@@ -118,6 +118,27 @@ class DurableCliTests(unittest.TestCase):
             self.assertTrue(payload["durable_engine"]["available"])
             self.assertEqual(payload["durable_engine"]["binary"], str(stub))
 
+    def test_uses_configured_instance_runs_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            instance, cfg = self._make_instance(Path(raw).resolve())
+            data = json.loads(cfg.read_text())
+            data["runs_dir"] = "execution-records"
+            cfg.write_text(json.dumps(data), encoding="utf-8")
+            runs = instance / "execution-records"
+            runs.mkdir()
+            stub = instance / "tools" / "bin" / "automata-temporal"
+            _write_stub_temporal(stub)
+            state = runs / "durable" / "m1"
+            valid = self._run(cfg, ["durable", "verify", "--state", str(state)])
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            self.assertEqual(
+                json.loads(valid.stdout)["argv"], ["--state", str(state), "verify"]
+            )
+            wrong = instance / "runs" / "durable" / "m1"
+            invalid = self._run(cfg, ["durable", "verify", "--state", str(wrong)])
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertEqual(json.loads(invalid.stderr)["error"], "path_not_contained")
+
     def test_rejects_state_outside_runs_or_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw).resolve()
