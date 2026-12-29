@@ -1,0 +1,65 @@
+{
+  "archive_qualification": "passed",
+  "archive_sha256": "87fa84b43cf0eecfbc49b687a30379cf0bdcd9751d99692e9cf5f5bd0daea4d2",
+  "assets": {
+    "RELEASE-NOTES.md": {
+      "bytes": 855,
+      "sha256": "a342dc6eccd9548ad5b077c3f4926afefda5014cad6d2a985b61482a48720bd7"
+    },
+    "SHA256SUMS": {
+      "bytes": 97,
+      "sha256": "ef0a9d5b1b49070361901df58404cb5642f2d77be418df56ae61eacc800c20d4"
+    },
+    "phi9t_stack-0.1.0-rc.13.tar.gz": {
+      "bytes": 403306,
+      "sha256": "87fa84b43cf0eecfbc49b687a30379cf0bdcd9751d99692e9cf5f5bd0daea4d2"
+    },
+    "release.json": {
+      "bytes": 43464,
+      "sha256": "d1f6c360b15d7859c81036480c2865a49761e1f1b05fbfd21694b41257a5af12"
+    }
+  },
+  "durable_engine": {
+    "binary": "/Users/bytedance/automata/tools/bin/automata-temporal",
+    "crate": "durable/automata-temporal",
+    "engine": "tokeira-sqlite",
+    "rust_tests": "6 passed"
+  },
+  "limits": [
+    "Prerelease. Local reproducible build, verify, qualify, unpack, and full-profile local install/verify completed.",
+    "Single-owner macOS ARM64 SQLite durable engine; no distributed failover."
+  ],
+  "local_install_targets": {
+    "/Users/bytedance/.gemini": {
+      "backup": "51fdc4d66acc4aa5bd40065b118e6277",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.agents": {
+      "backup": "c60f97423bc944cbbfc9a89f31802fd3",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.claude": {
+      "backup": "2701599cb4114d0ab1e0c3725085db33",
+      "profile": "full",
+      "verified": true
+    },
+    "/Users/bytedance/.local/share/paimon-isolated/home/.agents": {
+      "backup": "2a292a14cad140b49ff2461a6b312ffb",
+      "profile": "full",
+      "verified": true
+    }
+  },
+  "prerelease": true,
+  "reproducible_builds": 2,
+  "source_commit": "e9fdb8a4893fdc3fd226854f6ce00a020039b4c2",
+  "source_gate": {
+    "status": "passed",
+    "process_enforcement_tests": 4,
+    "vignette_worker_estates": "passed (5 entities, 7 model tests)"
+  },
+  "source_tree": "97abf9b4dd420ac8b9e926ffeac747aebf973d09",
+  "tag": "v0.1.0-rc.13",
+  "version": "0.1.0-rc.13"
+}
