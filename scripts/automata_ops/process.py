@@ -946,9 +946,18 @@ def gc_workspace(
                     for item in sd.iterdir():
                         estate_files += 1
                         if apply:
-                            shutil.rmtree(item) if (
-                                item.is_dir() and not item.is_symlink()
-                            ) else item.unlink(missing_ok=True)
+                            if item.is_dir() and not item.is_symlink():
+
+                                def _onexc(fn, path, _exc):
+                                    try:
+                                        os.chmod(path, 0o700)
+                                        fn(path)
+                                    except OSError:
+                                        pass
+
+                                shutil.rmtree(item, onexc=_onexc)
+                            else:
+                                item.unlink(missing_ok=True)
     return {
         "schema": "automata.workflow.gc/v1",
         "applied": apply,
