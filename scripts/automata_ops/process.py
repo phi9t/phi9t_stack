@@ -951,11 +951,14 @@ def gc_workspace(
                                 def _onexc(fn, path, _exc):
                                     try:
                                         os.chmod(path, 0o700)
-                                        fn(path)
+                                        if fn in (os.unlink, os.rmdir):
+                                            fn(path)
                                     except OSError:
                                         pass
 
                                 shutil.rmtree(item, onexc=_onexc)
+                                if item.exists():
+                                    shutil.rmtree(item, ignore_errors=True)
                             else:
                                 item.unlink(missing_ok=True)
     return {
