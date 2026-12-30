@@ -123,9 +123,13 @@
      durable/automata-temporal. Acceptance: Rust integration tests cover both
      behaviors; self-hosting verify.sh runs without env -u.
 
-** TODO STACK-005 Decompose scripts/automata.py into thin CLI and automata_ops owners
+** DONE STACK-005 Decompose scripts/automata.py into thin CLI and automata_ops owners
    Split the 4,868-line CLI entrypoint into cohesive modules under
    scripts/automata_ops/ while keeping CLI behavior and JSON schemas unchanged.
+
+   Evidence: 89bc5ca6e6e7 (STACK-005.1 runtime.py + cohort.py), 58273b6ea468
+   (STACK-005.2 supervise.py), plus this commit (STACK-005.3 health.py +
+   landing.py); scripts/automata.py reduced to 675 LOC (< 800).
 
    Tasks:
    - STACK-005.1: Extract cohort repo operations into automata_ops/cohort.py.
