@@ -1,7 +1,7 @@
 # Local tools and runtime adapters
 
-Consult the [Codex](codex.md) or [TRAE CLI](traecli.md)
-adapter when selecting runtime tools. Use the packaged [job.py](../scripts/job.py)
+Use the runtime adapter only when needed: [Codex](codex.md) or
+[TRAE CLI](traecli.md) for existing clients. Use the packaged [job.py](../scripts/job.py)
 for work that outlives a tool call and [probe.py](../scripts/probe.py) for file
 checks, searches and bounded reads. Run the linked script with the managed
 Python interpreter. In the target project, set `skill_dir` to the directory

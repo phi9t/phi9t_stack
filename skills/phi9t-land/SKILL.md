@@ -69,8 +69,9 @@ signals and real end-to-end verification for final executable acceptance, follow
 actual candidate. A changed candidate/base needs refreshed evidence and any
 candidate-specific approval required by the repository.
 
-Fast-forward mainline through its landing tool or `git merge --ff-only` in a
-clean, appropriately owned integration checkout. Serialize destination changes.
+Fast-forward through the owning landing tool. Managed Automata uses its
+authorized jj workflow and commit-bound acceptance; a direct Git-only
+fast-forward is only for projects whose own policy permits it. Serialize destination changes.
 If mainline moves, refresh, rebase and reverify before retrying. Never force
 mainline or bypass failed gates. Push only when publication is authorized;
 local landing and remote publication are distinct outcomes. Before the first

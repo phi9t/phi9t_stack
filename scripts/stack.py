@@ -277,10 +277,15 @@ def catalog(source: Path, profile: str) -> tuple[dict[str, FileSnapshot], set[st
             payload[relative] = state
     # Only the installed projection changes. Keep upstream pins and file modes.
     guides = {}
-    if profile == "focused":
+    if profile in ("focused", "minimal"):
         occupied = {name.casefold() for name in payload}
         for path in payload:
-            if path.endswith("/SKILL.md") and path.count("/") > 2:
+            hide = (
+                path.endswith("/SKILL.md") and path.count("/") > 2
+                if profile == "focused"
+                else path.endswith("/SKILL.md") and path != "skills/phi9t/SKILL.md"
+            )
+            if hide:
                 name = str(PurePosixPath(path).with_name("METHOD.md"))
                 if name.casefold() in occupied or (source / name).exists():
                     raise Refusal("Guide name collision: " + name)
@@ -502,9 +507,9 @@ def main() -> int:
     profile = argparse.ArgumentParser(add_help=False)
     profile.add_argument(
         "--profile",
-        choices=("full", "focused"),
+        choices=("full", "focused", "minimal"),
         default="full",
-        help="focused exposes nested methods as linked guides",
+        help="focused hides nested vendor leaves as METHOD.md; minimal exposes only skills/phi9t/SKILL.md",
     )
     sub.add_parser(
         "check", parents=[profile], help="validate source packages and their references"
