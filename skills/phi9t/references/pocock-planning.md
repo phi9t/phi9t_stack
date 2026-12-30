@@ -1,9 +1,13 @@
-# Use Pocock methods in Codex and TRAE CLI
+# Use Pocock methods
 
 Apply the target repository's tracker, worktree and landing policy when using a
 Pocock method. An agent can enter through the package router or open a leaf
 directly. In either case, resolve the leaf's calls to other skills from the
-same installation. Open the linked instructions when the host has no Skill tool.
+same installation. Open the linked instructions when the host has no Skill tool. For a
+read-only request return the proposed plan; do not create trackers, publish
+issues, or initiate setup unless authorized. Managed Automata uses TASK.org
+for high-level features and the existing execution ledger for individual
+work. Never create an extra tracker or per-ticket scratch directory.
 
 | Call in a Pocock leaf | Installed method | Result for the calling task |
 |---|---|---|

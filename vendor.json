@@ -23,9 +23,9 @@
         "engineering/setup-matt-pocock-skills/issue-tracker-gitlab.md": "947602d33a80f98f939fb990995b8f95a3459b114b919c4221d08bd75d7cffe0",
         "engineering/setup-matt-pocock-skills/issue-tracker-local.md": "7dcda20a2eb4bdc89b95d1143423c0691309921cadae3132e6424f371030506e",
         "engineering/setup-matt-pocock-skills/triage-labels.md": "ae512af838c78b8750471c42cd2b20fa32319553e61d84c9a23d171b40ce14aa",
-        "engineering/to-spec/SKILL.md": "7ebeba0f569897432cc106c39425feed1003caffbf1de56b7a6ae1d9c013558b",
+        "engineering/to-spec/SKILL.md": "b5930a284587c01e964fbfa209f7f797126a1c97290c06873b055f3c8d36a72f",
         "engineering/to-spec/agents/openai.yaml": "1c5b4d1e3d8e52287ef19cc2742fdbbfae1914ac75d33af3e4c8174f08cc55bb",
-        "engineering/to-tickets/SKILL.md": "797c66f494b787218b0f78147c07244be075fa83efd23e3ed8d4a18b59932c73",
+        "engineering/to-tickets/SKILL.md": "f046405385ff7fe44a0bc973bf41d201981af182c953acd951dfa49d6a25271a",
         "engineering/to-tickets/agents/openai.yaml": "21bc6215fffcd7614e9f772bb1760e87cc5fc7dcc707e7d282bc9414267a6090",
         "engineering/wayfinder/SKILL.md": "ab4bb60b2bcd01be1a892dffea182054f12faf38f1ae7cfe3deb865b8304ad4e",
         "engineering/wayfinder/agents/openai.yaml": "88bc81a11a6d52ac67aeaa76b8b619e387020d47c5133a4dd4927fd15c4ad073",
@@ -118,6 +118,48 @@
           "new": "Choose the handoff location using the [phi9t planning adapter](../../../phi9t/references/pocock-planning.md) and the receiving session's access.",
           "old": "Save to the temporary directory of the user's OS (`$TMPDIR`, else `/tmp`; `%TEMP%` on Windows) - not the current workspace.",
           "path": "productivity/handoff/SKILL.md"
+        },
+        {
+          "new": "Use the owning project\u2019s existing tracker and labels if needed. For read-only planning, return the proposal; setup is a separate explicitly authorized task.",
+          "old": "The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.",
+          "path": "engineering/to-spec/SKILL.md",
+          "reason": "Avoid mandatory setup or tracker changes for routine planning."
+        },
+        {
+          "new": "Use the owning project\u2019s existing tracker and labels if needed. For read-only planning, return the proposal; setup is a separate explicitly authorized task.",
+          "old": "The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.",
+          "path": "engineering/to-tickets/SKILL.md",
+          "reason": "Avoid mandatory setup or tracker changes for routine planning."
+        },
+        {
+          "new": "3. Write the spec using the applicable parts of the template. Publish and label only if authorized under the project\u2019s tracker policy.",
+          "old": "3. Write the spec using the template below, then publish it to the project issue tracker. Apply the `ready-for-agent` triage label - no need for additional triage.",
+          "path": "engineering/to-spec/SKILL.md",
+          "reason": "Do not publish implicitly."
+        },
+        {
+          "new": "Include only user stories that clarify the acceptance boundary, in the format of:",
+          "old": "A LONG, numbered list of user stories. Each user story should be in the format of:",
+          "path": "engineering/to-spec/SKILL.md",
+          "reason": "Use compact specs for small work."
+        },
+        {
+          "new": "Scale the list to the actual scope and risk.",
+          "old": "This list of user stories should be extremely extensive and cover all aspects of the feature.",
+          "path": "engineering/to-spec/SKILL.md",
+          "reason": "Avoid ceremony unrelated to scope."
+        },
+        {
+          "new": "Return proposed tickets for read-only work. Publish only when authorized using the owning project\u2019s existing tracker; the blocking edges are unchanged:",
+          "old": "Publish the approved tickets. **How** depends on the tracker `/setup-matt-pocock-skills` configured; the tickets are the same either way, only the shape of the blocking edges changes:",
+          "path": "engineering/to-tickets/SKILL.md",
+          "reason": "Require authority for tracker writes."
+        },
+        {
+          "new": "- **Local tracker** \u2192 use the repository\u2019s existing convention. In managed Automata, keep high-level features in TASK.org and individual execution units in the existing execution ledger. Do not create per-ticket scratch files or a second tracker.",
+          "old": "- **Local files** \u2192 write one file per ticket under `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01` in dependency order (blockers first). Each file's \"Blocked by\" lists the numbers/titles it depends on. Use the per-ticket file template below: one ticket per file, never a single combined file.",
+          "path": "engineering/to-tickets/SKILL.md",
+          "reason": "Use existing tracker rather than duplicate state."
         }
       ],
       "path": ".",
@@ -162,7 +204,7 @@
         "poteto-mode/playbooks/hillclimb.md": "4e37407a64cc9f2854c91cb4aba723cfef83a5ceeb29d7e574bdde997952fe13",
         "poteto-mode/playbooks/investigation.md": "1009fdb6596a9c06cb93e224ec86bfb60226f2c603474c968a4f2c2983e96a69",
         "poteto-mode/playbooks/multi-phase-plan.md": "98e0ed1acc5410fd23ed52cc399346c7c3f83f9f6f7068f8cc52d95ff84ab653",
-        "poteto-mode/playbooks/opening-a-pr.md": "a14cf04833cd6a3eb899fb8814759c937294d0faa3da1ef09d568f45002026b4",
+        "poteto-mode/playbooks/opening-a-pr.md": "5667ff846f8ee2dbe458c1d888c9d377da0fe5b8ceb1bc95ff86a685745c5204",
         "poteto-mode/playbooks/pause-safely.md": "77968cfe5f4a71a8cd33e0ae8ffcdbd88dd693a212c240457773e6c40c96c21d",
         "poteto-mode/playbooks/perf-issue.md": "b22ecc41f44bcb6b34a1c236f819a725bc4c1b2a94a155b0f2be74ab3f670f57",
         "poteto-mode/playbooks/prototype.md": "7aa1f52c691c3d46d5afc527b23f90977fce869ce33573c73c81a4c7f0cde962",
@@ -616,6 +658,18 @@
           "old": "Delegate the mechanical edits to a subagent using your configured refactoring model (default `claude-opus-5-5-xhigh-fast`) with a specific scope",
           "path": "poteto-mode/playbooks/refactoring.md",
           "reason": "Remove hardcoded Cursor model default."
+        },
+        {
+          "new": "Invoke only when the caller authorizes opening a PR. Use the owning repository\u2019s workspace and review policy; keep unrelated work out, preserve draft-only or local-only requests, and verify the exact candidate.",
+          "old": "Invoked at the end of every other playbook.\n\nWork from a git worktree off trunk, and keep unrelated work out of it. Rebase into small, landable commits. Run `/deslop` from `cursor-team-kit` over the diff before commit.",
+          "path": "poteto-mode/playbooks/opening-a-pr.md",
+          "reason": "Respect owning workspace and publication authority; avoid unconditional PR creation."
+        },
+        {
+          "new": "Use the requested draft or ready-for-review status; if the caller requests local-only work, do not open a PR.",
+          "old": "Open PRs ready, through the run's PR tool with `draft: false`. Without one, use `gh pr create` without `--draft`, or `origin pr create --status open` when Origin's CLI resolves the repository.",
+          "path": "poteto-mode/playbooks/opening-a-pr.md",
+          "reason": "Preserve explicit draft and local-only request."
         }
       ],
       "path": "pstack",
