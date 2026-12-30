@@ -278,10 +278,9 @@ def _headroom_lock(lock_path: Path) -> Generator[None, None, None]:
 
 
 def _read_headroom_ledger(ledger_path: Path) -> list[dict[str, Any]]:
-    if not ledger_path.exists():
-        return []
-    raw = ledger_path.read_text(encoding="utf-8")
-    if not raw.strip():
+    try:
+        raw = ledger_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return []
     try:
         data = json.loads(raw)
@@ -307,22 +306,28 @@ def _read_headroom_ledger(ledger_path: Path) -> list[dict[str, Any]]:
     return data
 
 
-def _write_headroom_ledger(ledger_path: Path, entries: list[dict[str, Any]]) -> None:
+def _write_headroom_ledger(
+    ledger_path: Path, entries: list[dict[str, Any]], *, fsync_dir: bool = True
+) -> None:
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(entries, indent=2, sort_keys=True) + "\n"
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{ledger_path.name}.", dir=ledger_path.parent
     )
     tmp_path = Path(tmp_name)
+    replaced = False
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(tmp_path, ledger_path)
-        _fsync_dir(ledger_path.parent)
+        replaced = True
+        if fsync_dir:
+            _fsync_dir(ledger_path.parent)
     except BaseException:
-        tmp_path.unlink(missing_ok=True)
+        if not replaced:
+            tmp_path.unlink(missing_ok=True)
         raise
 
 
@@ -361,6 +366,7 @@ def _reserve_headroom(
             raise OSError(
                 f"insufficient output-volume bytes: required={required} unspent={unspent} available={available}"
             )
+        prior = list(active)
         res_id = uuid.uuid4().hex
         active.append(
             {
@@ -370,8 +376,38 @@ def _reserve_headroom(
                 "created_at": time.time(),
             }
         )
-        _write_headroom_ledger(ledger_path, active)
+        _write_headroom_ledger(ledger_path, active, fsync_dir=False)
+        try:
+            _fsync_dir(ledger_path.parent)
+        except BaseException:
+            try:
+                _write_headroom_ledger(ledger_path, prior, fsync_dir=False)
+                _fsync_dir(ledger_path.parent)
+            except BaseException:
+                pass
+            raise
     return lock_path, ledger_path, res_id
+
+
+def _advance_headroom_written(
+    lock_path: Path, ledger_path: Path, res_id: str, written_bytes: int
+) -> None:
+    if written_bytes <= 0:
+        return
+    with _headroom_lock(lock_path):
+        active = _read_headroom_ledger(ledger_path)
+        updated = False
+        for entry in active:
+            if entry.get("id") == res_id:
+                new_written = min(
+                    entry["peak"], max(entry.get("written", 0), written_bytes)
+                )
+                if new_written != entry.get("written", 0):
+                    entry["written"] = new_written
+                    updated = True
+                break
+        if updated:
+            _write_headroom_ledger(ledger_path, active)
 
 
 def _release_headroom(lock_path: Path, ledger_path: Path, res_id: str) -> None:
@@ -621,6 +657,7 @@ def _restore(
             for name in LAYOUT:
                 (root / name).mkdir(parents=True)
             links = []
+            extracted_bytes = 0
             for name, obj in entries.items():
                 blob = store / "objects" / obj
                 _verify(blob, obj)
@@ -643,10 +680,13 @@ def _restore(
                             with stream, target.open("xb") as output:
                                 shutil.copyfileobj(stream, output)
                             target.chmod(info.mode & 0o777)
+                            extracted_bytes += info.size
                         else:
                             raise ValueError("unsupported archive member")
                 if not (root / name).exists():
                     raise ValueError("missing selection")
+                if reservation is not None and extracted_bytes > 0:
+                    _advance_headroom_written(*reservation, extracted_bytes)
             # Install links last so extraction never traverses an archive link.
             for target, link in links:
                 target.symlink_to(link)

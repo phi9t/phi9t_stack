@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -125,7 +126,12 @@ class EstateTest(unittest.TestCase):
         self.assertEqual(len(refused), 1)
         winner = succeeded[0]
         loser, loser_msg = refused[0]
-        self.assertIn(f"unspent={peak}", loser_msg)
+        unspent_match = re.search(r"unspent=(\d+)", loser_msg)
+        self.assertIsNotNone(unspent_match, loser_msg)
+        assert unspent_match is not None
+        extracted_total = sum(len(rel.encode("utf-8")) for rel in self.files)
+        self.assertGreaterEqual(int(unspent_match.group(1)), peak - extracted_total)
+        self.assertLessEqual(int(unspent_match.group(1)), peak)
         self.assertTrue((winner / "repo/model").is_file())
         self.assertFalse(loser.exists())
         self.assertEqual([p.name for p in parent.iterdir()], [winner.name])
@@ -186,6 +192,162 @@ class EstateTest(unittest.TestCase):
             stage.assert_not_called()
         self.assertFalse(dest.exists())
         self.assertEqual(json.loads(ledger.read_text(encoding="utf-8")), active)
+
+    def test_empty_or_truncated_headroom_ledger_fails_closed(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        parent = self.root / "corrupt-ledger-volume"
+        parent.mkdir()
+        dev = os.stat(parent).st_dev
+        ledger = self.store / f".headroom-dev-{dev}.json"
+        for raw_payload in ("", "   \n\t  ", '[{"id": "trunc"'):
+            with self.subTest(payload=raw_payload):
+                ledger.write_text(raw_payload, encoding="utf-8")
+                dest = parent / f"dest-{abs(hash(raw_payload))}"
+                with (
+                    patch.object(
+                        estate.shutil,
+                        "disk_usage",
+                        return_value=SimpleNamespace(free=10**9),
+                    ),
+                    patch.object(estate.tempfile, "TemporaryDirectory") as stage,
+                ):
+                    with self.assertRaisesRegex(ValueError, "corrupt headroom ledger"):
+                        estate.resume(
+                            self.store, key, dest, disk_budget_bytes=(100, 50)
+                        )
+                    stage.assert_not_called()
+                self.assertFalse(dest.exists())
+                self.assertEqual(ledger.read_text(encoding="utf-8"), raw_payload)
+
+    def test_advance_headroom_written_monotonic_and_avoids_double_counting(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        parent = self.root / "partial-written-volume"
+        parent.mkdir()
+        with patch.object(
+            estate.shutil,
+            "disk_usage",
+            return_value=SimpleNamespace(free=120),
+        ):
+            lock_path, ledger_path, res_id = estate._reserve_headroom(
+                self.store, parent, (100, 20)
+            )
+            estate._advance_headroom_written(lock_path, ledger_path, res_id, 60)
+            entries = json.loads(ledger_path.read_text(encoding="utf-8"))
+            self.assertEqual(entries[0]["written"], 60)
+
+            # Smaller values must not decrease written.
+            estate._advance_headroom_written(lock_path, ledger_path, res_id, 30)
+            entries = json.loads(ledger_path.read_text(encoding="utf-8"))
+            self.assertEqual(entries[0]["written"], 60)
+
+            # Second writer sees only unspent = 100 - 60 = 40, so 120 - 40 = 80 >= 60 + 20.
+            lock2, ledger2, res_id2 = estate._reserve_headroom(
+                self.store, parent, (60, 20)
+            )
+            self.assertEqual(lock2, lock_path)
+            self.assertEqual(ledger2, ledger_path)
+
+            # Written is capped at peak, and absent reservation ids are ignored.
+            estate._advance_headroom_written(lock_path, ledger_path, res_id, 999)
+            estate._advance_headroom_written(lock_path, ledger_path, "missing-id", 50)
+            entries = json.loads(ledger_path.read_text(encoding="utf-8"))
+            by_id = {entry["id"]: entry for entry in entries}
+            self.assertEqual(by_id[res_id]["written"], 100)
+            self.assertEqual(by_id[res_id2]["written"], 0)
+
+            estate._release_headroom(lock_path, ledger_path, res_id)
+            estate._release_headroom(lock_path, ledger_path, res_id2)
+
+        dest = parent / "restored"
+        expected_bytes = sum(len(rel.encode("utf-8")) for rel in self.files)
+        with (
+            patch.object(
+                estate.shutil,
+                "disk_usage",
+                return_value=SimpleNamespace(free=10**6),
+            ),
+            patch.object(
+                estate,
+                "_advance_headroom_written",
+                wraps=estate._advance_headroom_written,
+            ) as advance_spy,
+        ):
+            estate.resume(self.store, key, dest, disk_budget_bytes=(1000, 100))
+        self.assertEqual(advance_spy.call_count, len(self.files))
+        self.assertEqual(advance_spy.call_args_list[-1].args[3], expected_bytes)
+
+    def test_reserve_headroom_rolls_back_when_fsync_dir_fails_after_replace(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        parent = self.root / "fsync-fail-volume"
+        parent.mkdir()
+        dev = os.stat(parent).st_dev
+        ledger = self.store / f".headroom-dev-{dev}.json"
+        dest = parent / "dest"
+        budget = (8 * 1024**3, 20 * 1024**3)
+        free_bytes = int(34.8 * 1024**3)
+
+        with (
+            patch.object(
+                estate.shutil,
+                "disk_usage",
+                return_value=SimpleNamespace(free=free_bytes),
+            ),
+            patch.object(
+                estate,
+                "_fsync_dir",
+                side_effect=OSError("simulated fsync_dir failure"),
+            ),
+        ):
+            with self.assertRaisesRegex(OSError, "simulated fsync_dir failure"):
+                estate.resume(self.store, key, dest, disk_budget_bytes=budget)
+
+        self.assertFalse(dest.exists())
+        self.assertEqual(json.loads(ledger.read_text(encoding="utf-8")), [])
+
+        with patch.object(
+            estate.shutil,
+            "disk_usage",
+            return_value=SimpleNamespace(free=free_bytes),
+        ):
+            estate.resume(self.store, key, dest, disk_budget_bytes=budget)
+        self.assertEqual((dest / "repo/model").read_text(), "repo/model")
+        self.assertEqual(json.loads(ledger.read_text(encoding="utf-8")), [])
+
+    def test_restore_exception_during_extraction_releases_headroom_reservation(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        parent = self.root / "extract-fail-volume"
+        parent.mkdir()
+        dev = os.stat(parent).st_dev
+        ledger = self.store / f".headroom-dev-{dev}.json"
+        dest = parent / "dest"
+        budget = (8 * 1024**3, 20 * 1024**3)
+        free_bytes = int(34.8 * 1024**3)
+
+        with (
+            patch.object(
+                estate.shutil,
+                "disk_usage",
+                return_value=SimpleNamespace(free=free_bytes),
+            ),
+            patch.object(
+                estate.shutil,
+                "copyfileobj",
+                side_effect=RuntimeError("extraction exploded"),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "extraction exploded"):
+                estate.resume(self.store, key, dest, disk_budget_bytes=budget)
+
+        self.assertFalse(dest.exists())
+        self.assertEqual(json.loads(ledger.read_text(encoding="utf-8")), [])
+
+        with patch.object(
+            estate.shutil,
+            "disk_usage",
+            return_value=SimpleNamespace(free=free_bytes),
+        ):
+            estate.resume(self.store, key, dest, disk_budget_bytes=budget)
+        self.assertEqual((dest / "repo/model").read_text(), "repo/model")
 
     def test_invalid_disk_budget_values_rejected(self):
         key = estate.snapshot(self.src, self.store, self.files)

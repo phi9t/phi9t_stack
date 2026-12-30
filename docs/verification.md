@@ -127,13 +127,17 @@ the persistence boundary; it is not replaced by decoded-byte equality.
 
 Legacy SQLite task modules (`scripts/automata_ops/tasks.py`,
 `scripts/automata_ops/task_contract.py`, and `scripts/automata_ops/acceptance.py`)
-remain live for `automata land --db/--task`, Vignette
-`model_tests/test_worker_estate.py`, `tests/test_verified_land.py`,
-`tests/test_automata_task.py`, `tests/test_task_contract.py`, and
-`tests/test_checker_identity.py`. Their `automata workflow task` CLI entrypoint
-is fenced (hidden from `workflow -h`, kept callable only for backwards
-compatibility); new durable mission orchestration belongs on Temporal-backed
-`automata workflow` (`prepare`, `run`, `promote`, `retire`, `gc`, `engine`).
+remain live for `automata land --db/--task`, `scripts/automata_ops/supervise.py`,
+Vignette `model_tests/test_worker_estate.py`, `tests/test_agents.py`,
+`tests/test_verified_land.py`, `tests/test_automata_task.py`,
+`tests/test_task_contract.py`, and `tests/test_checker_identity.py`. Their
+`automata workflow task` CLI entrypoint is fenced (hidden from `workflow -h`,
+kept callable only for backwards compatibility); new durable mission
+orchestration belongs on Temporal-backed `automata workflow` (`prepare`, `run`,
+`promote`, `retire`, `gc`, `engine`). Separately, `scripts/automata_ops/estate.py`
+owns profile, hydration, and snapshot assembly, while
+`scripts/automata_ops/landing.py` orchestrates repo staging via
+`scripts/automata_ops/estate.py` and `scripts/automata_ops/workspace.py`.
 
 ## Follow one journey directly
 

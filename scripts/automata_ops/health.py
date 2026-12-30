@@ -797,7 +797,16 @@ def configure_workflow(
     durable_func: Callable[[argparse.Namespace], int],
     task_func: Callable[[argparse.Namespace], int],
 ) -> None:
-    wf_sub = p.add_subparsers(dest="workflow_action", required=True)
+    metavar = (
+        "{prepare,run,promote,retire,gc,engine}"
+        if include_low_level
+        else "{prepare,run,promote,retire,gc}"
+    )
+    wf_sub = p.add_subparsers(
+        dest="workflow_action",
+        required=True,
+        metavar=metavar,
+    )
 
     p_wf_prep = wf_sub.add_parser(
         "prepare",
