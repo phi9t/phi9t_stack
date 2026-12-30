@@ -91,6 +91,8 @@ class AutomataCliTests(unittest.TestCase):
         self.env.pop("AUTOMATA_REPOS_ROOT", None)
         self.env.pop("AUTOMATA_RUNS_DIR", None)
         self.env.pop("AUTOMATA_BYTED_MANIFEST", None)
+        self.env.pop("AUTOMATA_CONFIG", None)
+        self.env.pop("AUTOMATA_INSTANCE_ROOT", None)
         jj_cfg = self.tmp / "jj-config.toml"
         jj_cfg.write_text(
             '[user]\nname = "Test User"\nemail = "test@example.invalid"\n\n[git]\ncolocate = true\n',
@@ -1416,7 +1418,7 @@ with patch.object(automata, "_read_inspect_record", publish_on_miss):
                 self.WORKER,
                 "--json",
             ],
-            env=self.env,
+            env={**self.env, "AUTOMATA_RUNS_DIR": str(self.runs_dir)},
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["providers"][0]["name"], "sample")
