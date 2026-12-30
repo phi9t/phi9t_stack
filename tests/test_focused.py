@@ -141,3 +141,65 @@ class FocusedTests(unittest.TestCase):
         before = tree_state(self.skills)
         self.cli("install", "--profile", "focused", ok=False)
         self.assertEqual(tree_state(self.skills), before)
+
+    def test_minimal_profile_exposes_only_router_and_is_reversible(self):
+        self.cli("install")
+        original = tree_state(self.skills)
+        all_entries = {
+            p.relative_to(self.skills) for p in self.skills.rglob("SKILL.md")
+        }
+        router = Path("phi9t/SKILL.md")
+        hidden = all_entries - {router}
+        self.assertIn(router, all_entries)
+        self.assertTrue(hidden)
+
+        backup = self.cli("install", "--profile", "minimal")["backup"]
+        self.cli("verify", "--profile", "minimal")
+        self.cli("verify", "--profile", "focused", ok=False)
+        self.cli("verify", ok=False)
+        self.assertEqual(self.cli("install", "--profile", "minimal")["files"], 0)
+
+        self.assertEqual(
+            {p.relative_to(self.skills) for p in self.skills.rglob("SKILL.md")},
+            {router},
+        )
+        self.assertEqual(
+            {p.relative_to(self.skills) for p in self.skills.rglob("METHOD.md")},
+            {p.with_name("METHOD.md") for p in hidden},
+        )
+
+        router_file = self.skills / router
+        router_links = re.findall(
+            r"\]\(([^)#\s]+)(?:#[^)]*)?\)", router_file.read_text()
+        )
+        self.assertTrue(router_links)
+        for link in router_links:
+            target = (router_file.parent / link).resolve()
+            self.assertTrue(target.is_file(), f"Broken link from router: {link}")
+            if link.startswith("../phi9t-"):
+                self.assertFalse(
+                    link.endswith("/SKILL.md"),
+                    f"Expected minimal router not to link to SKILL.md: {link}",
+                )
+
+        for script in (
+            "phi9t/scripts/guard.py",
+            "phi9t-land/scripts/land.py",
+            "phi9t-scrub/scripts/scrub.py",
+        ):
+            source = ROOT / "skills" / script
+            dest = self.skills / script
+            self.assertEqual(dest.read_bytes(), source.read_bytes())
+            self.assertEqual(dest.stat().st_mode & 0o777, source.stat().st_mode & 0o777)
+
+        shadow = self.skills / "phi9t-land/SKILL.md"
+        shadow.write_text("custom shadow entry")
+        before = tree_state(self.skills)
+        self.cli("verify", "--profile", "minimal", ok=False)
+        self.cli("install", "--profile", "minimal", ok=False)
+        self.assertEqual(tree_state(self.skills), before)
+        shadow.unlink()
+
+        self.cli("restore", "--backup", backup)
+        self.assertEqual(tree_state(self.skills), original)
+        self.cli("verify")

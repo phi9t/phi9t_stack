@@ -1,101 +1,68 @@
 # Working on phi9t_stack
 
-This repository owns the shared skill packages and their file installer.
-Repository guidance must remain useful to both Codex and TRAE CLI.
+This repository owns the shared `phi9t` skill packages and their file installer.
+Keep repository guidance agent-agnostic and focused on the `phi9t` skillset and
+the tools those skills need.
 
-For engineering work here, use this checkout's `skills/phi9t/SKILL.md` router
-and select the methods the task needs. Prefer these source definitions when
-evaluating the stack. Retain concrete dogfood findings in `docs/evidence/`.
-Dogfooding runs cover the complete engineering product surface defined in
-`docs/dogfooding.md`. Inventory current methods and entrypoints, exercise their
-real success/refusal/recovery paths, and report every surface as verified,
-failed, blocked or not run. A green source gate alone is not full dogfood coverage.
-Keep this repository focused on the phi9t skillset for Codex and TRAE CLI and
-the tools those skills need. Unrelated integrations belong outside this repository.
-
-For program design, codebase organization and execution selection, follow
-the user's shared architectural defaults in
-`skills/phi9t/references/architecture.md`. Keep that reference as the canonical
-skillset definition; method entrypoints link to it instead of copying its rules.
+Use this checkout's `skills/phi9t/SKILL.md` router for engineering work here,
+and record dogfood runs in `docs/evidence/` against `docs/dogfooding.md`.
+Follow `skills/phi9t/references/architecture.md` as the canonical owner of
+program design, codebase organization and execution defaults; link to it rather
+than copying its rules.
 
 ## Owners
 
-- `pyproject.toml` and `uv.lock` own the non-package development environment and
-  pinned checks. `VERSION` remains the release identity.
-- `skills/<name>/SKILL.md` is the sole entrypoint for that method. Keep its trigger
-  specific. Put conditional detail in linked relative resources.
-- `scripts/stack.py` owns package validation, installation identity, backups and
-  recovery. Runtime discovery is a separate integration check.
-- `scripts/release.py` owns deterministic release bundles, static inspection,
-  safe unpacking and artifact qualification. `VERSION`, `releases/` and
-  `docs/releases.md` own version, notes and promotion procedure. No automatic
-  tags, remote publishing or global installation belong in release checks.
-- `skills/phi9t-land/scripts/land.py` owns the cooperative local landing lane,
-  queue records, candidate pins and recovery. It does not own agent scheduling
-  or remote publication. Its CLI behavior is exercised in `tests/test_landing.py`.
-- `skills/phi9t-scrub/scripts/scrub.py` owns the policy-driven, non-leaking
-  secret and internal-data scrubber across files, symlinks, archives, diffs and
-  VCS history. Private org policies stay outside this repository. Its CLI
-  behavior is exercised in `tests/test_scrub.py`.
-- `docs/verification.md` owns the behavior map. Run receipts belong in dated
-  evidence notes, separate from the stable recipes.
-- `legacy.json` records exact pre-rebuild identities. Retire only matching files;
-  modified legacy content belongs to the user and must remain intact.
+- `pyproject.toml`, `uv.lock`, `VERSION`, `releases/`, `docs/releases.md`:
+  development environment, pinned checks and release identity/notes.
+- `skills/<name>/SKILL.md`: sole entrypoint for each method; conditional detail
+  lives in linked relative resources.
+- `scripts/stack.py`: package validation, installation profiles (`full`,
+  `focused`, `minimal`), backups and recovery. Runtime discovery is verified
+  separately.
+- `scripts/release.py`: deterministic release bundles, inspection and artifact
+  qualification (no automatic tags, publishing or global installs).
+- `skills/phi9t-land/scripts/land.py` (`tests/test_landing.py`): cooperative
+  local landing lane, queue records and recovery.
+- `skills/phi9t-scrub/scripts/scrub.py` (`tests/test_scrub.py`): policy-driven,
+  non-leaking secret and internal-data scrubber. Private policies stay outside
+  this repository.
+- `docs/verification.md`: behavior map. Run receipts belong in dated notes
+  under `docs/evidence/`.
+- `legacy.json`: exact pre-rebuild identities eligible for retirement.
 - `cohort/oss.json`, `cohort/profiles/*.json`, `docs/automata-protocol.md`,
-  `scripts/automata.py`, `scripts/automata_ops/`, `formal/`, and
-  `scripts/run-tlc.sh` own the OSS cohort manifest, semantic workspace
-  profiles, provider/blobstore protocol specification, native workspace
-  hydration, estate snapshot/resume/fork/blobstore, mainline reconciliation,
-  formal hydration model, and supervised delegation CLI for authorized ByteDance
-  workers (`paimodex`, `inkodex`, `dsrv`, `qwendo`, `mustang`). Private
-  `code.byted.org` overlays never enter this repository.
+  `scripts/automata.py`, `scripts/automata_ops/`, `formal/`,
+  `scripts/run-tlc.sh`: OSS cohort manifest, workspace profiles, estate/protocol
+  tooling, formal hydration model and supervised delegation CLI for authorized
+  workers. Private overlays never enter this repository.
 
 ## Changes
 
-Follow trunk/mainline-based development. Make actual changes in a task-owned
-Git worktree on a short-lived branch; reuse a suitable existing worktree.
-Integrate small verified increments promptly. Rebase onto current mainline and
-land by fast-forward only so mainline history remains linear. Preserve existing
-work and required review/publication authority. The shared workflow is defined in
-`skills/phi9t/references/workspaces.md`.
-Mainline integration is mandatory for coding delivery. Use `phi9t-land` for
-direct or queued rebase/fast-forward landing and salvage. Keep unlanded work
-assigned with evidence and a next action; a branch or queue entry is not completed
-delivery. Failed gates remain blockers, not reasons to bypass checks.
+Follow trunk/mainline development per `skills/phi9t/references/workspaces.md`:
+make changes in a task-owned colocated Jujutsu (`jj`) workspace (or short-lived
+Git worktree on Git-only hosts), keep history linear, and land verified
+increments via `phi9t-land`. Failed gates remain blockers; unlanded work stays
+assigned with evidence and a next action.
 
-Keep native nested skills as the source format. Frontmatter uses a plain `name`
-and a JSON-quoted YAML `description`. Package every referenced local resource.
-Use session capability discovery and model defaults instead of model tables.
-Add a skill only for an independently useful method; put baseline project rules
-here rather than in a new skill. Preserve current user authorization and task scope.
+Keep native nested skills as the source format, with plain `name` and
+JSON-quoted YAML `description` frontmatter. Package every referenced local
+resource. Rely on session capability discovery and model defaults instead of
+model tables. Add a skill only for an independently useful method; baseline
+rules belong here.
 
-For package, installer or recovery changes, use
-`.agents/skills/verify-phi9t-stack/SKILL.md`. Bootstrap with `uv sync --locked`;
-run `./scripts/verify.sh` after changes. Installer behavior needs isolated-root
-checks of bytes, modes and side effects. A metadata pass does not prove instruction
-quality; substantial method changes need a realistic task trial when practical.
-Update the behavior map when a journey changes. Keep network calls and global
-installation out of automated checks. Use an explicit scratch target for trials.
+For package, installer or recovery changes, follow
+`.agents/skills/verify-phi9t-stack/SKILL.md`: run `uv sync --locked` and
+`./scripts/verify.sh`, check installer bytes/modes/side effects in an isolated
+scratch target, and update `docs/verification.md` when behavior changes. Keep
+network calls and global installation out of automated checks.
 
-A rebuild does not authorize replacing user-global customizations, changing
-runtime permissions, publishing, or merging unrelated work. Report implementation,
-verification and installation state separately.
+Rebuilds do not authorize replacing user-global customizations, changing
+runtime permissions, publishing, or merging unrelated work. Report
+implementation, verification and installation state separately.
 
 ## Agent skills
 
-### Issue tracker
-
-Track substantial features and durable plans in `TASK.org` (do not create `.scratch/<feature>/plan.org` files).
-Read `docs/agents/issue-tracker.md` before creating, updating, or handing off
-a plan.
-
-### Triage labels
-
-Use the five default triage roles.
-Before assigning status, read `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Use a single-context layout.
-Before exploring domain terminology or architectural decisions, read
-`docs/agents/domain.md`.
+- **Issue tracker:** Track durable plans in `TASK.org` (not `.scratch/`). Read
+  `docs/agents/issue-tracker.md` before creating, updating or handing off plans.
+- **Triage labels:** Read `docs/agents/triage-labels.md` before assigning status.
+- **Domain docs:** Single-context layout; read `docs/agents/domain.md` before
+  exploring terminology or architectural decisions.

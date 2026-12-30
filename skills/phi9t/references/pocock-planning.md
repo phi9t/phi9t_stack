@@ -1,4 +1,4 @@
-# Use Pocock methods in Codex and TRAE CLI
+# Use Pocock methods
 
 Apply the target repository's tracker, worktree and landing policy when using a
 Pocock method. An agent can enter through the package router or open a leaf

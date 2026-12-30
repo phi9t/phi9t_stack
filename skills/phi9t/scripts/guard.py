@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Decide whether an agent may run a shell command. Never runs it.
 
-Reads {"tool", "command", "cwd"} or a Claude Code, TRAE CLI or Codex
+Reads {"tool", "command", "cwd"} or a Claude Code or Codex
 PreToolUse hook payload as JSON on stdin. Exit 0 allows; exit 2
 denies with "<rule>: <reason>" on stderr. POSIX, Python 3.9+, stdlib only.
 """
@@ -283,7 +283,7 @@ def main() -> int:
     try:
         payload = json.load(sys.stdin)
         if "tool_input" in payload:
-            # Claude Code, TRAE CLI and Codex hooks: other tools carry no command.
+            # Claude Code and Codex hooks: other tools carry no command.
             command = payload["tool_input"].get("command")
             if command is None:
                 return 0
