@@ -88,14 +88,33 @@ def _atomic_json(path: Path, data: object, mode: int = 0o600) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _encode_json_bytes(data: object) -> bytes:
+    return (json.dumps(data, indent=2) + "\n").encode("utf-8")
+
+
+def _load_json_strict(text: str, field: str = "spec") -> Any:
+    def _reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in obj:
+                raise protocol.SchemaError(field, f"duplicate JSON key: {key}")
+            obj[key] = value
+        return obj
+
+    try:
+        return json.loads(text, object_pairs_hook=_reject_duplicates)
+    except json.JSONDecodeError as exc:
+        raise protocol.SchemaError(field, "invalid JSON mission spec") from exc
+
+
 def _publish_new_json(path: Path, data: object, mode: int = 0o600) -> None:
+    payload = _encode_json_bytes(data)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".tmp-{uuid.uuid4().hex}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2)
-            fh.write("\n")
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
         try:
@@ -497,7 +516,7 @@ def prepare_workflow(
     else:
         assert template_path is not None
         raw = _subst(
-            json.loads(template_path.read_text(encoding="utf-8")), str(workdir)
+            _load_json_strict(template_path.read_text(encoding="utf-8")), str(workdir)
         )
     if not isinstance(raw, dict):
         raise protocol.SchemaError("spec", "expected JSON object template")
@@ -521,7 +540,7 @@ def prepare_workflow(
         raise protocol.ContainmentError("spec", "mission spec is a symlink")
     frozen = spec_path.exists()
     if frozen:
-        stored = json.loads(spec_path.read_text(encoding="utf-8"))
+        stored = _load_json_strict(spec_path.read_text(encoding="utf-8"))
         if json.dumps(stored, sort_keys=True) != json.dumps(raw, sort_keys=True):
             raise protocol.ConformanceError(
                 "spec", "mission already has a different prepared spec"
@@ -699,12 +718,12 @@ def _validate_mission_spec(doc: object) -> dict[str, Any]:
     if not isinstance(doc, dict) or not all(isinstance(key, str) for key in doc):
         raise protocol.SchemaError("spec", "mission spec must be a JSON object")
     try:
-        encoded_size = len(json.dumps(doc, ensure_ascii=False).encode("utf-8"))
+        encoded = _encode_json_bytes(doc)
     except (TypeError, ValueError) as exc:
         raise protocol.SchemaError(
             "spec", "mission spec is not JSON-serializable"
         ) from exc
-    if encoded_size > _MAX_SPEC_BYTES:
+    if len(encoded) > _MAX_SPEC_BYTES:
         raise protocol.SchemaError(
             "spec", f"mission spec exceeds {_MAX_SPEC_BYTES} bytes"
         )
@@ -770,7 +789,11 @@ def _validate_mission_spec(doc: object) -> dict[str, Any]:
                     "steps", f"step {sid} workdir must be absolute"
                 )
         if "sandbox" in step and step["sandbox"] is not None:
-            if step["sandbox"] not in {"read-only", "workspace-write"}:
+            sandbox = step["sandbox"]
+            if not isinstance(sandbox, str) or sandbox not in {
+                "read-only",
+                "workspace-write",
+            }:
                 raise protocol.SchemaError("steps", f"step {sid} invalid sandbox")
         for opt_str in ("model", "effort"):
             if (
@@ -856,10 +879,7 @@ def run_workflow(
         raise protocol.SchemaError(
             "spec", f"mission spec exceeds {_MAX_SPEC_BYTES} bytes"
         )
-    try:
-        raw_doc = json.loads(spec_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise protocol.SchemaError("spec", "invalid JSON mission spec") from exc
+    raw_doc = _load_json_strict(spec_path.read_text(encoding="utf-8"))
     doc = _validate_mission_spec(raw_doc)
     mid = doc["mission_id"]
     wd = next(
@@ -883,11 +903,22 @@ def run_workflow(
         replay_out is not None,
     )
     clean_hist = None if keep else hist
+    outer_timeout = max(
+        1800,
+        sum(
+            (step_timeout := step.get("timeout_seconds", 600))
+            + 120
+            + max(step_timeout, 900)
+            + 60
+            for step in doc["steps"]
+        )
+        + 120,
+    )
     try:
         proc = _run(
             [str(temporal_bin), "--state", str(state_dir), "run", str(spec_path)],
             env=run_env,
-            timeout=1800,
+            timeout=outer_timeout,
         )
         if proc.returncode != 0:
             pl: dict[str, Any] = {"error": (proc.stderr or proc.stdout).strip()}
