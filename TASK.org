@@ -163,8 +163,10 @@
    Acceptance: concurrent two-writer admission admits one and refuses the
    second without staging; all estate, hydration, and assemble tests pass.
 
-** TODO STACK-007 Cut and qualify 0.1.0-rc.14 local release
+** DONE STACK-007 Cut and qualify 0.1.0-rc.14 local release
    Package verified main (6-noun CLI, STACK-004, and landed STACK-005/006
    slices), confirm reproducible build-1 == build-2 tarball SHA, verify across
    all four local agent roots, and record the release receipt on local main.
    Remote publication remains a separate explicit decision.
+
+   Evidence: 8177efe75d37, SHA-256 b39b3f889055d7d569921a67e7e2712776dda0c98e12319afa55b399022c6570, docs/evidence/2026-12-29-release-0.1.0-rc.14.md.
