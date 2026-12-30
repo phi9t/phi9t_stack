@@ -313,6 +313,7 @@ def _detect_instance_root(config_path: Path | None) -> Path | None:
     if (
         config_path is None
         and not os.environ.get("AUTOMATA_RUNS_DIR")
+        and not os.environ.get("AUTOMATA_AGENTS_DIR")
         and REPO_ROOT.parent.name == "repos"
         and (REPO_ROOT.parent.parent / "automata.json").is_file()
     ):
