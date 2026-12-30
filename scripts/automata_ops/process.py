@@ -89,7 +89,7 @@ def _atomic_json(path: Path, data: object, mode: int = 0o600) -> None:
 
 
 def _encode_json_bytes(data: object) -> bytes:
-    return (json.dumps(data, indent=2) + "\n").encode("utf-8")
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
 def _load_json_strict(text: str, field: str = "spec") -> Any:
@@ -372,7 +372,7 @@ def _subst(obj: Any, workdir: str) -> Any:
 def _catalog_spec(
     catalog_path: Path, task_id: str, workdir: Path, canonical: Path
 ) -> dict[str, Any]:
-    cat = json.loads(catalog_path.read_text(encoding="utf-8"))
+    cat = _load_json_strict(catalog_path.read_text(encoding="utf-8"), "catalog")
     entry = next(
         (t for t in cat.get("tasks", []) if t.get("id", "").lower() == task_id.lower()),
         None,
@@ -714,7 +714,9 @@ _STEP_SPEC_KEYS = frozenset(
 )
 
 
-def _validate_mission_spec(doc: object) -> dict[str, Any]:
+def _validate_mission_spec(
+    doc: object, *, check_encoded_size: bool = True
+) -> dict[str, Any]:
     if not isinstance(doc, dict) or not all(isinstance(key, str) for key in doc):
         raise protocol.SchemaError("spec", "mission spec must be a JSON object")
     try:
@@ -723,7 +725,7 @@ def _validate_mission_spec(doc: object) -> dict[str, Any]:
         raise protocol.SchemaError(
             "spec", "mission spec is not JSON-serializable"
         ) from exc
-    if len(encoded) > _MAX_SPEC_BYTES:
+    if check_encoded_size and len(encoded) > _MAX_SPEC_BYTES:
         raise protocol.SchemaError(
             "spec", f"mission spec exceeds {_MAX_SPEC_BYTES} bytes"
         )
@@ -880,7 +882,7 @@ def run_workflow(
             "spec", f"mission spec exceeds {_MAX_SPEC_BYTES} bytes"
         )
     raw_doc = _load_json_strict(spec_path.read_text(encoding="utf-8"))
-    doc = _validate_mission_spec(raw_doc)
+    doc = _validate_mission_spec(raw_doc, check_encoded_size=False)
     mid = doc["mission_id"]
     wd = next(
         (

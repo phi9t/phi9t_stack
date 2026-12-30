@@ -1330,7 +1330,7 @@ class ProcessEnforcementTests(unittest.TestCase):
             base_rev = _jj(
                 canonical, "log", "--no-graph", "-r", "main", "-T", "commit_id"
             )
-            prompt = "é" * 50000
+            prompt = "é" * 140_000
             doc = {
                 "schema": "automata.durable/v1",
                 "mission_id": "m-nonascii",
@@ -1587,6 +1587,231 @@ class ProcessEnforcementTests(unittest.TestCase):
             }
             with self.assertRaises(protocol.SchemaError):
                 process._validate_mission_spec(doc)
+
+    def test_lone_surrogate_rejected_in_prepare_and_run_without_cleanup(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, _, _, canonical = self._setup_instance(base)
+            base_rev = _jj(
+                canonical, "log", "--no-graph", "-r", "main", "-T", "commit_id"
+            )
+            work = instance / "work"
+            runs = instance / "runs"
+            durable = runs / "durable"
+            durable.mkdir(parents=True, mode=0o700)
+
+            tmpl = base / "surrogate-template.json"
+            tmpl.write_text(
+                json.dumps(
+                    {
+                        "steps": [
+                            {
+                                "id": "author",
+                                "agent": "mod",
+                                "prompt": "bad \ud800 surrogate",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(protocol.SchemaError):
+                process.prepare_workflow(
+                    jj_bin=JJ_BIN,
+                    repos_root=instance / "repos",
+                    work_dir=work,
+                    runs_dir=runs,
+                    automata_bin=CLI,
+                    repo="demo",
+                    branch="main",
+                    mission_id="m-surrogate-prep",
+                    template_path=tmpl,
+                )
+            self.assertFalse((durable / "m-surrogate-prep-spec.json").exists())
+            self.assertFalse((work / "m-surrogate-prep").exists())
+
+            wt_dirty = work / "m-surrogate-dirty"
+            _jj(canonical, "git", "clone", "--colocate", str(canonical), str(wt_dirty))
+            dirty_file = wt_dirty / "dirty.txt"
+            dirty_file.write_text("keep me\n", encoding="utf-8")
+
+            spec_doc = {
+                "schema": "automata.durable/v1",
+                "mission_id": "m-surrogate-run",
+                "automata_bin": str(CLI),
+                "repo": "demo",
+                "base_commit": base_rev,
+                "steps": [
+                    {
+                        "id": "author",
+                        "agent": "mod",
+                        "workdir": str(wt_dirty),
+                        "prompt": "\ud800",
+                    }
+                ],
+            }
+            spec_path = durable / "m-surrogate-run-spec.json"
+            spec_path.write_text(json.dumps(spec_doc) + "\n", encoding="utf-8")
+
+            state_dir = durable / "m-surrogate-state"
+            state_dir.mkdir(mode=0o700)
+
+            with mock.patch.object(
+                process, "_fail_clean", wraps=process._fail_clean
+            ) as fail_clean_mock:
+                with self.assertRaises(protocol.SchemaError):
+                    process.run_workflow(
+                        jj_bin=JJ_BIN,
+                        temporal_bin=base / "fake-temporal",
+                        env=dict(os.environ),
+                        repos_root=instance / "repos",
+                        state_dir=state_dir,
+                        spec_path=spec_path,
+                        work_dir=work,
+                        cleanup_on_failure=True,
+                    )
+                fail_clean_mock.assert_not_called()
+
+            self.assertTrue(wt_dirty.is_dir())
+            self.assertEqual(dirty_file.read_text(encoding="utf-8"), "keep me\n")
+
+    def test_run_workflow_accepts_compact_utf8_spec_under_limit_when_indented_exceeds(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, _, _, canonical = self._setup_instance(base)
+            base_rev = _jj(
+                canonical, "log", "--no-graph", "-r", "main", "-T", "commit_id"
+            )
+            durable = instance / "runs" / "durable"
+            durable.mkdir(parents=True, mode=0o700)
+            state_dir = durable / "m-compact-utf8"
+            state_dir.mkdir(mode=0o700)
+            spec_doc = {
+                "schema": "automata.durable/v1",
+                "mission_id": "m-compact-utf8",
+                "automata_bin": str(CLI),
+                "repo": "demo",
+                "base_commit": base_rev,
+                "steps": [
+                    {
+                        "id": "author",
+                        "agent": "mod",
+                        "workdir": str(instance / "work" / "m-compact-utf8"),
+                        "prompt": "é" * 115_000,
+                        "verify_argv": ["/usr/bin/true"] + ["x"] * 5000,
+                    }
+                ],
+            }
+            compact_bytes = json.dumps(
+                spec_doc, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+            self.assertLessEqual(len(compact_bytes), process._MAX_SPEC_BYTES)
+            self.assertGreater(
+                len(process._encode_json_bytes(spec_doc)), process._MAX_SPEC_BYTES
+            )
+            spec_path = durable / "m-compact-utf8-spec.json"
+            spec_path.write_bytes(compact_bytes)
+
+            def fake_run(
+                argv: list[str],
+                cwd: Path | None = None,
+                env: dict[str, str] | None = None,
+                timeout: int = 120,
+            ) -> subprocess.CompletedProcess[str]:
+                return subprocess.CompletedProcess(argv, 1, stdout="", stderr="stopped")
+
+            with mock.patch.object(process, "_run", side_effect=fake_run) as run_mock:
+                rc, payload = process.run_workflow(
+                    jj_bin=JJ_BIN,
+                    temporal_bin=base / "fake-temporal",
+                    env=dict(os.environ),
+                    repos_root=instance / "repos",
+                    state_dir=state_dir,
+                    spec_path=spec_path,
+                    work_dir=instance / "work",
+                    cleanup_on_failure=False,
+                )
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(payload["error"], "stopped")
+            run_mock.assert_called_once()
+
+    def test_catalog_spec_rejects_duplicate_json_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            catalog_path = base / "catalog.json"
+            catalog_path.write_text(
+                '{"defaults": {}, "tasks": [{"id": "t1", "id": "t2", "title": "x"}]}',
+                encoding="utf-8",
+            )
+            with self.assertRaises(protocol.SchemaError) as ctx:
+                process._catalog_spec(
+                    catalog_path, "t1", base / "work", base / "canonical"
+                )
+            self.assertIn("duplicate JSON key", str(ctx.exception))
+
+    def test_run_workflow_uses_minimum_outer_timeout_for_single_short_step(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw).resolve()
+            instance, _, _, canonical = self._setup_instance(base)
+            base_rev = _jj(
+                canonical, "log", "--no-graph", "-r", "main", "-T", "commit_id"
+            )
+            durable = instance / "runs" / "durable"
+            durable.mkdir(parents=True, mode=0o700)
+            state_dir = durable / "m-short-timeout"
+            state_dir.mkdir(mode=0o700)
+            spec_doc = {
+                "schema": "automata.durable/v1",
+                "mission_id": "m-short-timeout",
+                "automata_bin": str(CLI),
+                "repo": "demo",
+                "base_commit": base_rev,
+                "steps": [
+                    {
+                        "id": "step-1",
+                        "agent": "mod",
+                        "workdir": str(instance / "work" / "m-short-timeout"),
+                        "prompt": "short step",
+                        "timeout_seconds": 60,
+                    }
+                ],
+            }
+            spec_path = durable / "m-short-timeout-spec.json"
+            spec_path.write_text(
+                json.dumps(spec_doc, indent=2) + "\n", encoding="utf-8"
+            )
+
+            recorded_timeouts: list[int] = []
+
+            def fake_run(
+                argv: list[str],
+                cwd: Path | None = None,
+                env: dict[str, str] | None = None,
+                timeout: int = 120,
+            ) -> subprocess.CompletedProcess[str]:
+                recorded_timeouts.append(timeout)
+                return subprocess.CompletedProcess(argv, 1, stdout="", stderr="stopped")
+
+            with mock.patch.object(process, "_run", side_effect=fake_run):
+                rc, payload = process.run_workflow(
+                    jj_bin=JJ_BIN,
+                    temporal_bin=base / "fake-temporal",
+                    env=dict(os.environ),
+                    repos_root=instance / "repos",
+                    state_dir=state_dir,
+                    spec_path=spec_path,
+                    work_dir=instance / "work",
+                    cleanup_on_failure=False,
+                )
+
+            self.assertEqual(rc, 1)
+            self.assertEqual(payload["error"], "stopped")
+            self.assertEqual(recorded_timeouts, [1800])
 
 
 if __name__ == "__main__":
