@@ -1,9 +1,0 @@
-{
-  "name": "reference",
-  "title": "Upstream Reference Clones",
-  "repos": [
-    "torchtitan",
-    "monarch",
-    "codex"
-  ]
-}

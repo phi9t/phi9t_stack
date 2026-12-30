@@ -1,5 +1,0 @@
-{
-  "name": "serving",
-  "title": "Serving & Eval Stack",
-  "repos": ["agon", "mustang", "qwendo", "inkodex", "dsrv", "glamour"]
-}
