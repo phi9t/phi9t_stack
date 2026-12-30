@@ -13,7 +13,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from . import protocol
@@ -33,7 +33,7 @@ from .runtime import (
 _PROVIDERS = "automata.providers/v1"
 _VERIFICATION = "automata.provider-verification/v1"
 
-_DelegateFn = Callable[..., tuple[dict[str, Any] | None, dict[str, Any]]]
+_DelegateFn = Callable[..., tuple[Optional[dict[str, Any]], dict[str, Any]]]
 _ErrorFn = Callable[[dict[str, Any]], int]
 
 

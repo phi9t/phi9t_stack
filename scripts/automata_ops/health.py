@@ -877,8 +877,6 @@ def configure_workflow(
             ),
             func=durable_func,
         )
-        p_wf_task = wf_sub.add_parser(
-            "task", help="Schedule and verify supervised repository tasks"
-        )
+        p_wf_task = wf_sub.add_parser("task")
         tasks.parser(p_wf_task)
         p_wf_task.set_defaults(func=task_func)

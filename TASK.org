@@ -140,8 +140,19 @@
    Acceptance: scripts/automata.py drops below 800 LOC; full verify.sh and
    verify-worker-estates.sh pass with zero behavior regressions.
 
-** TODO STACK-006 Consolidate duplicate task and workspace subsystems
+** DONE STACK-006 Consolidate duplicate task and workspace subsystems
    Reduce overlapping task engines and workspace builders to single owners.
+
+   Evidence: fenced legacy `workflow task` from `workflow -h` while keeping
+   live SQLite callers (`automata land --db/--task`, Vignette
+   `model_tests/test_worker_estate.py`, and task/land/checker tests) intact and
+   documented in `docs/verification.md`; unified workspace assembly under
+   `scripts/automata_ops/estate.py` with `scripts/automata_ops/workspace.py` as
+   a thin compatibility facade; upgraded `--disk-budget-bytes` in
+   `estate._restore` to atomic per-device (`st_dev`) check-and-reserve
+   admission with concurrent two-writer, release, unreleased-reservation, and
+   invalid-budget tests in `tests/test_estate.py`; fixed Python 3.9 runtime
+   alias in `scripts/automata_ops/cohort.py`.
 
    Tasks:
    - STACK-006.1: Audit live callers of legacy SQLite tasks.py and

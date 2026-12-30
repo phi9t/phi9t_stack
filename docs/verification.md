@@ -72,7 +72,7 @@ outside the normal source gate.
 | Inspect during receipt publication | Publish a failed receipt and replace the start with terminal metadata immediately after the first receipt miss. | Inspect checks the same directory once more and returns the failed receipt, not `invalid_schema`. | `AutomataCliTests.test_inspect_observes_receipt_published_after_initial_miss` |
 | Recover worker observations | Run `scripts/verify-worker-estates.sh` with a trusted Vignette checkout. | Missing finishes remain unknown even if a receipt exists. Replaced directories invalidate success. Overlapping attempts retain the correct thread and order. | `model_tests/test_worker_estate.py` and [execution contract](automata-protocol.md#verify-the-execution-contract) |
 | Check a cohort handoff | Run the worker Estate checks with synthetic audit responses. | With outer exit zero, both malformed output and a valid failed audit produce failed receipts. A valid successful audit passes. | `model_tests/test_cohort_handoff.py` |
-| Admit an estate extraction | `estate resume` or `fork` with `--disk-budget-bytes PEAK RESERVE`. | Check the staging/output volume before writing. Refuse below the sum, admit at equality; omission preserves existing behavior. This is a point-in-time check, not a reservation. | `EstateTest.test_output_volume_budget`, `AutomataCliTests.test_estate_disk_budget_is_opt_in` |
+| Admit an estate extraction | `estate resume` or `fork` with `--disk-budget-bytes PEAK RESERVE`. | Atomically check and reserve per-device (`st_dev`) headroom under `store/.headroom-dev-<dev>.{lock,json}` before staging, accounting for active unspent reservations without auto-reaping vanished PIDs. Refuse below `peak + reserve` without staging, admit at equality, and release after staging/publication completes; omission preserves existing behavior. | `EstateTest.test_output_volume_budget`, `EstateTest.test_concurrent_two_writer_headroom_admits_one_and_refuses_second`, `EstateTest.test_headroom_release_allows_subsequent_writer`, `EstateTest.test_unreleased_reservation_blocks_without_auto_reaping`, `EstateTest.test_invalid_disk_budget_values_rejected`, `AutomataCliTests.test_estate_disk_budget_is_opt_in` |
 | Launch a supervised worker | Delegate twice from one thread, then change or remove its identity. | Each process creates a private artifact with the same relative name. The ledger and receipts agree on ancestry. Thread filtering separates runs and refuses a missing ID. | `AutomataCliTests.test_private_worker_estates` |
 | Compose Vignette model sources | Resolve the bundled `vignette-models` profile with the complete authorized inventory, then omit each owner in turn. | Select six checkouts including the language. Reject every incomplete selection before hydration. The profile selects sources. It does not install the verifier or authorize provider access. | `ProtocolTest.test_distributed_models_require_the_complete_owner_set` |
 | Select OSS checkouts | Run `automata path` and render a mixed profile with a private provider configured. | Only OSS names resolve. Unauthorized or mixed profiles refuse before modifying the previous workspace. | `AutomataCliTests.test_oss_selection_ignores_legacy_overlay_and_unlisted_directories`, `AutomataCliTests.test_named_profiles_use_visible_repos_before_assembly` |
@@ -124,6 +124,16 @@ are decoded and serialized canonically by the new records. Byte-identical writes
 may be omitted, and changed-file counts or subsequent undo behavior may differ
 for those edited states. The exact recorded after-state comparison remains at
 the persistence boundary; it is not replaced by decoded-byte equality.
+
+Legacy SQLite task modules (`scripts/automata_ops/tasks.py`,
+`scripts/automata_ops/task_contract.py`, and `scripts/automata_ops/acceptance.py`)
+remain live for `automata land --db/--task`, Vignette
+`model_tests/test_worker_estate.py`, `tests/test_verified_land.py`,
+`tests/test_automata_task.py`, `tests/test_task_contract.py`, and
+`tests/test_checker_identity.py`. Their `automata workflow task` CLI entrypoint
+is fenced (hidden from `workflow -h`, kept callable only for backwards
+compatibility); new durable mission orchestration belongs on Temporal-backed
+`automata workflow` (`prepare`, `run`, `promote`, `retire`, `gc`, `engine`).
 
 ## Follow one journey directly
 

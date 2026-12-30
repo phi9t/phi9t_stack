@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -65,6 +67,149 @@ class EstateTest(unittest.TestCase):
                 self.assertEqual((dest / "repo/model").read_text(), "repo/model")
                 self.assertEqual(
                     (dest / "state/cursor").exists(), operation is estate.resume
+                )
+
+    def test_concurrent_two_writer_headroom_admits_one_and_refuses_second(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        parent = self.root / "shared-volume"
+        parent.mkdir()
+        peak = 8 * 1024**3
+        reserve = 20 * 1024**3
+        free_bytes = int(34.8 * 1024**3)
+        dest_a = parent / "writer-a"
+        dest_b = parent / "writer-b"
+
+        start_barrier = threading.Barrier(2)
+        other_finished = threading.Event()
+        real_publish = estate._publish_directory
+        results: list[tuple[str, Path, str]] = []
+        results_lock = threading.Lock()
+
+        def hold_during_publish(stage: Path, dest: Path) -> None:
+            other_finished.wait(timeout=5.0)
+            real_publish(stage, dest)
+
+        def worker(dest: Path) -> None:
+            try:
+                start_barrier.wait(timeout=5.0)
+                estate.resume(self.store, key, dest, disk_budget_bytes=(peak, reserve))
+                with results_lock:
+                    results.append(("ok", dest, ""))
+            except OSError as exc:
+                with results_lock:
+                    results.append(("err", dest, str(exc)))
+            finally:
+                other_finished.set()
+
+        with (
+            patch.object(
+                estate.shutil,
+                "disk_usage",
+                return_value=SimpleNamespace(free=free_bytes),
+            ),
+            patch.object(estate, "_publish_directory", side_effect=hold_during_publish),
+        ):
+            threads = [
+                threading.Thread(target=worker, args=(dest_a,)),
+                threading.Thread(target=worker, args=(dest_b,)),
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=10.0)
+                self.assertFalse(thread.is_alive())
+
+        succeeded = [dest for status, dest, _ in results if status == "ok"]
+        refused = [(dest, msg) for status, dest, msg in results if status == "err"]
+        self.assertEqual(len(succeeded), 1)
+        self.assertEqual(len(refused), 1)
+        winner = succeeded[0]
+        loser, loser_msg = refused[0]
+        self.assertIn(f"unspent={peak}", loser_msg)
+        self.assertTrue((winner / "repo/model").is_file())
+        self.assertFalse(loser.exists())
+        self.assertEqual([p.name for p in parent.iterdir()], [winner.name])
+        dev = os.stat(parent).st_dev
+        ledger = self.store / f".headroom-dev-{dev}.json"
+        self.assertEqual(json.loads(ledger.read_text(encoding="utf-8")), [])
+
+    def test_headroom_release_allows_subsequent_writer(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        parent = self.root / "sequential-volume"
+        parent.mkdir()
+        budget = (8 * 1024**3, 20 * 1024**3)
+        free_bytes = int(34.8 * 1024**3)
+        first = parent / "first"
+        second = parent / "second"
+        with patch.object(
+            estate.shutil,
+            "disk_usage",
+            return_value=SimpleNamespace(free=free_bytes),
+        ):
+            estate.resume(self.store, key, first, disk_budget_bytes=budget)
+            estate.resume(self.store, key, second, disk_budget_bytes=budget)
+        self.assertEqual((first / "repo/model").read_text(), "repo/model")
+        self.assertEqual((second / "repo/model").read_text(), "repo/model")
+
+    def test_unreleased_reservation_blocks_without_auto_reaping(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        parent = self.root / "stale-reservation-volume"
+        parent.mkdir()
+        dev = os.stat(parent).st_dev
+        ledger = self.store / f".headroom-dev-{dev}.json"
+        active = [
+            {
+                "id": "unreleased-1",
+                "peak": 8 * 1024**3,
+                "written": 0,
+                "pid": 999999999,
+                "created_at": 0.0,
+            }
+        ]
+        ledger.write_text(json.dumps(active), encoding="utf-8")
+        dest = parent / "blocked"
+        with (
+            patch.object(
+                estate.shutil,
+                "disk_usage",
+                return_value=SimpleNamespace(free=int(34.8 * 1024**3)),
+            ),
+            patch.object(estate.tempfile, "TemporaryDirectory") as stage,
+        ):
+            with self.assertRaisesRegex(OSError, f"unspent={8 * 1024**3}"):
+                estate.resume(
+                    self.store,
+                    key,
+                    dest,
+                    disk_budget_bytes=(8 * 1024**3, 20 * 1024**3),
+                )
+            stage.assert_not_called()
+        self.assertFalse(dest.exists())
+        self.assertEqual(json.loads(ledger.read_text(encoding="utf-8")), active)
+
+    def test_invalid_disk_budget_values_rejected(self):
+        key = estate.snapshot(self.src, self.store, self.files)
+        parent = self.root / "invalid-budget-volume"
+        parent.mkdir()
+        for bad_budget in (
+            (True, 0),
+            (0, False),
+            (-1, 0),
+            (0, -1),
+            (1.5, 0),
+            (0, 2.5),
+            (None, 0),
+            (0, None),
+        ):
+            with (
+                self.subTest(budget=bad_budget),
+                self.assertRaises(ValueError),
+            ):
+                estate.resume(
+                    self.store,
+                    key,
+                    parent / "dest",
+                    disk_budget_bytes=bad_budget,  # type: ignore[arg-type]
                 )
 
     def test_bad_object(self):

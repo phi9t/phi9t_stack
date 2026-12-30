@@ -547,7 +547,7 @@ def main() -> int:
 
     p_wf = sub.add_parser(
         "workflow",
-        help="Durable workflow lifecycle (prepare, run, promote, retire, gc, engine, task)",
+        help="Durable workflow lifecycle (prepare, run, promote, retire, gc, engine)",
     )
     health.configure_workflow(
         p_wf,

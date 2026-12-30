@@ -158,8 +158,11 @@ class TestCliSurface(unittest.TestCase):
     def test_grouped_subcommand_help_surfaces(self) -> None:
         wf = self._run("workflow", "--help")
         self.assertEqual(wf.returncode, 0, wf.stderr)
-        for name in ("prepare", "run", "promote", "retire", "gc", "engine", "task"):
+        for name in ("prepare", "run", "promote", "retire", "gc", "engine"):
             self.assertIn(name, wf.stdout)
+        self.assertNotRegex(wf.stdout, r"(?m)^\s+task\s")
+        wf_task = self._run("workflow", "task", "--help")
+        self.assertEqual(wf_task.returncode, 0, wf_task.stderr)
 
         est = self._run("estate", "--help")
         self.assertEqual(est.returncode, 0, est.stderr)
