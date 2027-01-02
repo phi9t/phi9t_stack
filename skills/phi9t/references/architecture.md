@@ -105,11 +105,19 @@ unbounded caches. Retain necessary evidence and release artifacts; reclaim only
 owned, unneeded state after checking live users and retention requirements.
 Never silently expand disk allocations or clean another task's Estate.
 
-Co-evolve phi9t_stack and Insula: when a real task exposes a missing Estate,
-admission, lifecycle or artifact capability, record a reproducible case and
-fix it at the Insula owner within authority. Feed the qualified interface back
-into the shared guidance. Avoid project-specific workarounds that conceal
-substrate defects.
+### Co-evolve the toolchain
+
+Use Insula for hermetic execution, [Vignette](https://github.com/phi9t/vignette)
+for algorithm and system invariants, and
+[AUTOMATA](https://github.com/phi9t/automata) for durable coordinated work.
+Phi9t owns intent and engineering judgment. Prefer their real, qualified
+entrypoints when useful; simple work stays direct. Pin tools and dependencies
+in the consuming repository; run them inside Insula. A model check is not
+implementation conformance, and an attempt is not accepted work.
+
+Dogfood on real tasks. Record reproducible capability gaps in the owning
+repository's TASK.org, fix within authority, and feed qualified interfaces
+back into Phi9t. Never hide unavailable tools or bypass failed gates.
 
 ## 3. Program contracts
 
