@@ -1,6 +1,6 @@
 ---
 name: phi9t-explain
-description: "Trace a system, understand a design or explain technical behavior, findings and decisions. Use for unfamiliar code, walkthroughs and clear technical reports."
+description: "Understand a repository, its architecture, implementation, build and conventions. Use for technical deep dives, code walkthroughs and explanations."
 ---
 
 # Explain
@@ -10,18 +10,25 @@ for engineering commands. Keep a read-only request read-only.
 
 ## Decompose before explaining
 
-Be patient. Identify the reader's question and system boundary. Use the
-[architectural defaults](../phi9t/references/architecture.md) to map programs,
-services, exchanged data and execution boundaries.
+Be patient. For a repository deep dive, first survey its tree, README,
+instructions, manifests and build entrypoints. Use the
+[architectural defaults](../phi9t/references/architecture.md) to identify
+technical areas, not a generic research taxonomy:
 
-1. List the areas that need explaining before investigating them, including
-   their dependencies. Share the list with the reader.
-2. Delegate each nontrivial area to a focused, read-only subagent. Give it
-   only the question, boundary, necessary context, evidence requirements and
-   remaining budget. Ask for a concrete mechanism, source references,
-   uncertainties and any smaller areas needing explanation.
-3. Repeat for complex subareas. Stop when a mechanism can be explained in
-   terms the reader understands, with no consequential unexplained dependency.
+- Architecture: programs, services, interfaces, data and control flow.
+- Subsystems, packages, modules and submodules: responsibilities and dependencies.
+- Engineering: coding conventions, toolchains, build and dependency management,
+  tests and CI.
+
+1. List the actual areas and their dependencies before deep investigation.
+   Share the map with the reader; adapt it to the repository and question.
+2. Delegate each nontrivial technical area to a focused, read-only subagent.
+   Give it the same repository revision, its bounded question, only necessary
+   context, evidence requirements and remaining budget. Ask for mechanisms,
+   source references, uncertainties and smaller technical areas.
+3. Recurse within large subsystems. Stop when a constituent mechanism can be
+   explained in terms the reader understands, with no consequential unexplained
+   dependency.
    Default to at most three delegation levels and twelve subagents total,
    across the tree. Allocate disjoint budgets before dispatch; stop at the
    limit or when evidence runs out. Respect session concurrency and authority.
