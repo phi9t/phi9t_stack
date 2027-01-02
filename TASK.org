@@ -42,3 +42,13 @@ The Automata control plane and `STACK-003` moved to the separate
    runnable release artifacts on real programs. Feed demonstrated substrate
    gaps into Insula and qualified interfaces back into phi9t_stack; keep
    build, artifact qualification and publication distinct.
+
+** DONE STACK-012 Simplify the router and prune its reference set
+   Route by the next missing result; keep six active references and the 17
+   entrypoints. Insula dogfood: minimal profile exposed one router with 26
+   resolved links; full old-to-new upgrade retired seven guides, refused a
+   modified guide without changes, and restored the exact previous installation.
+   Actual release build revealed retired documentation inputs and projected
+   nested guide mismatch. Fix both with regression coverage; two local test
+   bundles were byte-identical and the full bundled install/verify/restore
+   qualified. Test bundles use a private snapshot; no release tag or publish.
