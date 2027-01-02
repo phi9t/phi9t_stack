@@ -1,74 +1,36 @@
 ---
 name: phi9t-scout
-description: "Explore an unfamiliar area and identify promising leads for further investigation. Use when the useful questions, sources or opportunities are not yet known; return an evidence-backed map and next missions."
+description: "Find a viable pathway for a scoped engineering objective by exploring alternatives, hacking scripts, running experiments and recording a reproducible recipe."
 ---
 
-# Scout unfamiliar ground
+# Scout
 
-For engineering commands and edits, follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution).
+Find out how to accomplish a concrete engineering objective when the pathway
+is uncertain. Lead with why it matters and what observable result would count
+as success. Set a scope, budget and authorized resources.
 
-Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
-you write for people.
+Work in an admitted [Insula](../phi9t/references/architecture.md#2-insula-execution)
+and a [task-owned workspace](../phi9t/references/workspaces.md). Be pragmatic:
+temporary scripts, adapters, small implementations and experiments are welcome.
+Keep production systems and unrelated work intact.
 
-Explore to discover promising leads. Research answers a defined question;
-scouting determines which questions deserve attention. A mission can cover a
-codebase, technical field, ecosystem or collection of existing work.
+1. Find useful data points: existing implementations, source, papers,
+   measurements and prior attempts. Explore promising alternatives rather
+   than committing to the first idea.
+2. Try things. Build the smallest useful probe or script, run it against real
+   representative inputs, observe the result and pivot on failure. Use
+   independent subagents when useful and permitted; bound their scope and
+   budget. Call [research](../phi9t-research/SKILL.md) for disputed facts.
+3. Repeat until a viable pathway is demonstrated or the budget ends.
+   Check the decisive observation and a meaningful negative control; distinguish
+   measured results from plausible but untested approaches.
 
-State the mission objective, search boundary, time or resource budget and what
-makes a lead valuable to the user. Use the session's constraints; state reasonable
-defaults where unspecified. Leave the target system unchanged apart from owned
-exploration artifacts: scripts, docs, captured evidence or other useful recipes.
-Respect the user's access and execution policies.
-Create or change recipe files in a task-owned worktree, following
-[Git workspace hygiene](../phi9t/references/workspaces.md).
+Preserve the useful output as a recipe (docs and scripts) in an explicit,
+reusable location: purpose, prerequisites, commands, evidence, failed paths,
+limitations and next step. Prefer working, repeatable instructions over a
+polished report. Use the [default voice](../phi9t-explain/SKILL.md#default-voice).
 
-## Explore and follow leads
-
-Build an initial map from the area's entrypoints, terminology, primary sources
-and existing work. For codebases, start at programs, CLI/service contracts and
-exchanged data, using the shared
-[architectural defaults](../phi9t/references/architecture.md).
-
-Sample distinct parts of the area before concentrating on the first promising
-result. Follow concrete signals: relevant capabilities, unexplained behavior,
-contradictions, reusable approaches or gaps that matter to the objective.
-Record inspected sources, sample boundaries, empty searches and access gaps.
-Describe coverage at the level actually inspected; a sample is not an exhaustive
-survey. Change direction when the evidence weakens a lead.
-
-Call [research](../phi9t-research/SKILL.md) as a subroutine when a lead needs a
-specific factual question answered. Pass the question, why it matters, source
-pointers, remaining budget and expected evidence. Retain ownership of the scout
-mission: inspect the returned evidence, update the map and continue or stop.
-Calling a skill does not itself require another agent. Delegate only when the
-session permits it. A subroutine retains the mission's authority and budget.
-
-## Return a useful map
-
-Scripts and docs are useful mission outputs, not merely temporary residue.
-Treat them as recipes: choose whatever form best expresses the exploration and
-makes it useful to the next reader or agent. No fixed schema, template, language
-or production module structure is required. Keep their purpose, inputs, observed
-results and limitations understandable; label unexecuted instructions accordingly.
-Preserve useful recipes in an explicit location rather than deleting them just
-because they are exploratory. Exploration artifacts do not change the target's
-production behavior or expand permission to execute their contents.
-
-Write clear prose for the human reader. Follow research's
-[report language and claim rules](../phi9t-research/SKILL.md#report-language):
-label Facts and Inferences, cite evidence and give each inference's derivation.
-Separate an observed signal from the inferred value of pursuing it.
-
-Return the terrain map, promising leads, obstacles and coverage gaps. For each
-lead, give its evidence, relevance, uncertainty and the next question or smallest
-experiment that could establish its value. Rank leads with explicit reasons
-relative to the mission objective. Preserve useful negative findings; if no lead
-is supported, say so rather than manufacture opportunities.
-
-Stop when the map supports a reasoned choice of next investigations or the
-mission budget ends. Report unfinished coverage and why the mission stopped.
-Recommend focused research, a prototype or deeper understanding as appropriate.
-An experiment or implementation beyond the scout brief needs its own scope;
-discovering a lead is not proof of feasibility or permission to build it.
-When production implementation is requested, use
-[codify](../phi9t-codify/SKILL.md).
+Do not confuse a successful probe with production readiness or expand authority.
+Use [prototype](../phi9t-prototype/SKILL.md) to qualify a specific bet and
+[codify](../phi9t-codify/SKILL.md) to turn a demonstrated recipe into durable
+engineering when requested.
