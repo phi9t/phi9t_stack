@@ -84,6 +84,8 @@ history for sibling-repo, secret, or internal leaks, and confirm
 with the user whether inherited history should be preserved or replaced with a
 clean root commit.
 
+For changes to a program's deliverable, apply [runnable release qualification](../phi9t/references/architecture.md#ship-runnable-releases) to the exact artifact; do not equate source checks with release readiness.
+
 ## Close the delivery loop
 
 Confirm the accepted commit is reachable from mainline and check the delivered
