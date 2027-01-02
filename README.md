@@ -12,4 +12,6 @@ uv run --locked python scripts/stack.py install --target "$HOME/.agents"
 uv run --locked python scripts/stack.py verify --target "$HOME/.agents"
 ```
 
+In an unpacked bundle, use `python scripts/stack.py install --target "$HOME/.agents"` with the admitted Insula's managed Python.
+
 Restart the agent to discover the skills. Automata is maintained [separately](https://github.com/phi9t/automata).
