@@ -76,6 +76,41 @@ child's dependencies, writable state, resources and lifecycle. One Insula may
 host cooperating processes; a larger system may compose several Insulas. Choose
 the arrangement around ownership, delivery and fault domains.
 
+### Hermetic inputs and builds
+
+The repository owns the complete build and runtime dependency closure: declared
+tools, pinned toolchains, interpreters, packages, rootfs and runtime files.
+Version the declarations, locks and digests in the repository. Materialize
+large immutable artifacts by verified identity rather than committing redundant
+copies to Git. Never resolve missing inputs from host PATH, global packages,
+configuration or developer-specific caches. Fetch declared inputs explicitly
+when authorized; demonstrate that the materialized closure builds without
+undeclared dependencies or network access.
+
+Prefer Bazel for build and release graphs: pinned toolchains and external
+repositories, explicit action inputs/outputs and runtime dependencies.
+Use repository-managed uv for Python and declared Rust toolchains inside Insula.
+Integrate with existing build owners; do not migrate unrelated projects merely
+to satisfy a tool preference.
+
+### Estate stewardship
+
+Inspect free space and actual allocated bytes for the Bundle store, Estate,
+dependency caches, build outputs and temporary state before expensive work.
+Use the smallest sufficient allocation; distinguish logical size from physical
+disk usage. Reuse compatible immutable Bundles and dependency artifacts across
+tasks; keep mutable worktree, build and output state explicitly owned, scoped
+and bounded. Avoid duplicate rootfs images, redundant checkout copies and
+unbounded caches. Retain necessary evidence and release artifacts; reclaim only
+owned, unneeded state after checking live users and retention requirements.
+Never silently expand disk allocations or clean another task's Estate.
+
+Co-evolve phi9t_stack and Insula: when a real task exposes a missing Estate,
+admission, lifecycle or artifact capability, record a reproducible case and
+fix it at the Insula owner within authority. Feed the qualified interface back
+into the shared guidance. Avoid project-specific workarounds that conceal
+substrate defects.
+
 ## 3. Program contracts
 
 Prefer programs that compose through the data they accept and produce: CLI
@@ -92,6 +127,24 @@ Use a program boundary when it separates a meaningful responsibility, delivery
 unit, lifecycle or fault domain. Ordinary internal functions need not become
 CLIs or services. Shell and CLI entrypoints remain thin; substantive policy lives
 in the owning importable modules.
+
+### Ship runnable releases
+
+Design the release boundary with the program. Prefer runnable Bazel binary
+targets (including py_binary) or their existing build-system equivalent.
+Package the executable, runtime dependency closure and pinned Insula
+contract/Bundle identity as the delivery unit. Reuse verified shared rootfs
+artifacts rather than embedding duplicate rootfs bytes in every program.
+A release must not require the source checkout, development toolchain, host
+interpreter or ambient dependency cache. Provide a simple supported launch
+entrypoint and declare platform, architecture, version and artifact identities.
+
+Build and qualify the actual deliverable inside Insula. Run its shipped
+entrypoint in a fresh owned Estate with only declared runtime inputs; verify
+a real success, relevant failure and lifecycle cleanup. Distinguish development
+tests, artifact qualification, mainline landing and release publication;
+publication remains subject to authority. A source commit or green build is
+not evidence that a runnable release works.
 
 ## 4. MTS legibility
 
