@@ -8,6 +8,13 @@ description: "Understand a repository's core algorithms, system behavior, invari
 Follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution)
 for engineering commands. Keep a read-only request read-only.
 
+## Lead with why
+
+Before describing the architecture, explain what problem the subject solves,
+who needs it, and why its approach matters. State this in a few sentences,
+using evidence rather than marketing claims. Apply the same principle to each
+major subsystem or package; do not repeat the repository-level motivation.
+
 ## Decompose before explaining
 
 Be patient. For a repository deep dive, first survey its tree, README,
@@ -37,8 +44,8 @@ by filename or size. Infrastructure that determines semantics is core.
 3. Recurse within large subsystems. Stop when a constituent mechanism can be
    explained in terms the reader understands, with no consequential unexplained
    dependency.
-   Default to at most three delegation levels and twelve subagents total,
-   across the tree. Allocate disjoint budgets before dispatch; stop at the
+   Default to at most two delegation levels below the root and six subagents
+   total across the tree. Allocate disjoint budgets before dispatch; stop at the
    limit or when evidence runs out. Respect session concurrency and authority.
 4. Wait for the reports, check conflicting claims against evidence and
    synthesize in dependency order. Name unresolved areas rather than guessing.
@@ -67,7 +74,7 @@ subagents are unavailable, disclose that and investigate the areas in turn.
 Use [ASD-STE100](https://www.asd-ste100.org/about.html)-inspired precision
 and a light Hemingway rhythm. Follow the reader's requested voice and format.
 
-- Lead with the point. Name the actor and use concrete verbs and consistent
+- Lead with why, then the point. Name the actor and use concrete verbs and consistent
   terms. Prefer short sentences with one main idea; vary their length.
 - Explain cause and effect in prose, procedures in steps and comparisons
   in tables. Define unfamiliar terms and keep conditions next to actions.
@@ -76,10 +83,15 @@ and a light Hemingway rhythm. Follow the reader's requested voice and format.
 
 ## Answer
 
-Lead with the essential algorithm or behavior, not the infrastructure tour.
-Use one concrete traced example when mechanism matters. Name what changes,
-what the reader can observe and the condition that changes the result.
-Link supporting evidence beside claims and flag the unresolved fact that
-matters. A list of filenames is not a runtime explanation.
+Lead with why, then explain the essential algorithms and system behavior,
+not an infrastructure tour. Synthesize the subagent findings; do not concatenate
+their reports. Prioritize the few mechanisms that explain the system. Use one
+concrete traced example when useful, naming what changes, what the reader can
+observe and the condition that changes the result. Summarize supporting
+infrastructure only when it matters. Link evidence beside claims and flag
+material uncertainties. A list of filenames is not a runtime explanation.
 
+Aim for 600–1,000 words for a broad repository overview and less for a focused
+question; go deeper when the reader asks or precision requires it. This is a
+budget, not a minimum. Avoid repeated summaries and decorative diagrams.
 Read once for accuracy and once for clarity. Remove words that add no meaning.
