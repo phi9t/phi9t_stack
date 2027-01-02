@@ -8,11 +8,31 @@ description: "Trace a system, understand a design or explain technical behavior,
 Follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution)
 for engineering commands. Keep a read-only request read-only.
 
+## Decompose before explaining
+
+Be patient. Identify the reader's question and system boundary. Use the
+[architectural defaults](../phi9t/references/architecture.md) to map programs,
+services, exchanged data and execution boundaries.
+
+1. List the areas that need explaining before investigating them, including
+   their dependencies. Share the list with the reader.
+2. Delegate each nontrivial area to a focused, read-only subagent. Give it
+   only the question, boundary, necessary context, evidence requirements and
+   remaining budget. Ask for a concrete mechanism, source references,
+   uncertainties and any smaller areas needing explanation.
+3. Repeat for complex subareas. Stop when a mechanism can be explained in
+   terms the reader understands, with no consequential unexplained dependency.
+   Default to at most three delegation levels and twelve subagents total,
+   across the tree. Allocate disjoint budgets before dispatch; stop at the
+   limit or when evidence runs out. Respect session concurrency and authority.
+4. Wait for the reports, check conflicting claims against evidence and
+   synthesize in dependency order. Name unresolved areas rather than guessing.
+
+A simple or already established fact is a leaf: answer it directly. If
+subagents are unavailable, disclose that and investigate the areas in turn.
+
 ## Establish the facts
 
-- Identify the reader's question and the system boundary. Use the
-  [architectural defaults](../phi9t/references/architecture.md) to map programs,
-  services, exchanged data and execution boundaries.
 - Trace a representative input from the actual entrypoint to its observable
   output. Identify the owner, state transitions, failure paths and checks.
   Inspect callers to distinguish the interface contract from implementation
