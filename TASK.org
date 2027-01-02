@@ -36,3 +36,9 @@ The Automata control plane and `STACK-003` moved to the separate
    and absorb recurring useful principles into their owning Phi9t methods.
    Verify native coverage before retiring delegated routes; preserve upstream
    provenance. No bulk migration or parallel workflow.
+
+** TODO STACK-011 Co-evolve hermetic build and release delivery with Insula
+   Exercise pinned repository-owned dependency closures, bounded Estates and
+   runnable release artifacts on real programs. Feed demonstrated substrate
+   gaps into Insula and qualified interfaces back into phi9t_stack; keep
+   build, artifact qualification and publication distinct.
