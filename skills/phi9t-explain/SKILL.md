@@ -1,6 +1,6 @@
 ---
 name: phi9t-explain
-description: "Understand a repository, its architecture, implementation, build and conventions. Use for technical deep dives, code walkthroughs and explanations."
+description: "Understand a repository's core algorithms, system behavior, invariants, boundaries and engineering conventions. Use for technical deep dives and code walkthroughs."
 ---
 
 # Explain
@@ -15,13 +15,21 @@ instructions, manifests and build entrypoints. Use the
 [architectural defaults](../phi9t/references/architecture.md) to identify
 technical areas, not a generic research taxonomy:
 
-- Architecture: programs, services, interfaces, data and control flow.
+- Core algorithms: inputs, outputs, essential computation, data structures
+  and complexity where relevant.
+- Core system behavior: programs, services, data/control flow, state machines,
+  transitions, invariants, failure semantics and system boundaries.
 - Subsystems, packages, modules and submodules: responsibilities and dependencies.
-- Engineering: coding conventions, toolchains, build and dependency management,
-  tests and CI.
+- Supporting engineering: conventions, toolchains, build and dependency
+  management, tests and CI.
+
+Distinguish essential behavior from boilerplate, adapters and supporting
+infrastructure by tracing what owns an observable effect or invariant, not
+by filename or size. Infrastructure that determines semantics is core.
 
 1. List the actual areas and their dependencies before deep investigation.
-   Share the map with the reader; adapt it to the repository and question.
+   Mark core versus supporting areas; prioritize the core. Share the map
+   with the reader and adapt it to the repository and question.
 2. Delegate each nontrivial technical area to a focused, read-only subagent.
    Give it the same repository revision, its bounded question, only necessary
    context, evidence requirements and remaining budget. Ask for mechanisms,
@@ -41,9 +49,14 @@ subagents are unavailable, disclose that and investigate the areas in turn.
 ## Establish the facts
 
 - Trace a representative input from the actual entrypoint to its observable
-  output. Identify the owner, state transitions, failure paths and checks.
-  Inspect callers to distinguish the interface contract from implementation
-  details. Test the model with a safe observation when useful.
+  output. Extract the essential algorithm as equations or pseudocode when
+  helpful. Omit glue that does not change the computation.
+- For stateful behavior, derive states, events, guarded transitions, effects
+  and invariants from implementation and tests. Identify who owns each
+  invariant, where it is enforced, and failure paths that could violate it.
+- At each system boundary, identify the owner, interface, data contract and
+  assumptions. Inspect callers to distinguish contract from incidental
+  implementation. Test the model with a safe observation when useful.
 - For design rationale, inspect history, tests and maintained decisions.
   Consult the issue, document or conversation the question references.
   Separate recorded rationale from inference. For an existing finding or
@@ -63,6 +76,7 @@ and a light Hemingway rhythm. Follow the reader's requested voice and format.
 
 ## Answer
 
+Lead with the essential algorithm or behavior, not the infrastructure tour.
 Use one concrete traced example when mechanism matters. Name what changes,
 what the reader can observe and the condition that changes the result.
 Link supporting evidence beside claims and flag the unresolved fact that
