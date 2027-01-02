@@ -147,6 +147,39 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(receipt["profiles"], [{"profile": "core", "restored": True}])
         self.assertTrue(all(row["restored"] for row in receipt["profiles"]))
 
+    def test_repository_readme_replaces_retired_bundle_docs(self):
+        readme = "# Current repository\n"
+        (self.repo / "README.md").write_text(readme)
+        (self.repo / "docs/provenance.md").unlink()
+        (self.repo / "docs/release-bundle.md").unlink()
+        policy = self.repo / "skills/phi9t/references/architecture.md"
+        policy.parent.mkdir()
+        policy.write_text("# Architectural defaults\n## 2. Insula execution\n")
+        leaf = self.repo / "skills/phi9t/leaf/SKILL.md"
+        leaf.parent.mkdir()
+        leaf.write_text("# Vendored leaf\n")
+        self.git("add", "-A")
+        self.git("commit", "-m", "Simplify repository documentation")
+        release = self.build()
+        unpacked = self.cli(
+            "unpack",
+            "--archive",
+            release["archive"],
+            "--output",
+            str(self.root / "unpacked"),
+        )
+        source = Path(unpacked["directory"])
+        self.assertEqual((source / "README.md").read_text(), readme)
+        self.assertFalse((source / "docs").exists())
+        receipt = self.cli(
+            "qualify",
+            "--archive",
+            release["archive"],
+            "--output",
+            str(self.root / "qualification"),
+        )
+        self.assertEqual(receipt["status"], "qualified")
+
     def test_checksum_mismatch_refuses_before_unpack(self):
         release = self.build()
         target = self.root / "unpacked"
