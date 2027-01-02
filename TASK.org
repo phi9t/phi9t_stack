@@ -14,3 +14,12 @@ The Automata control plane and `STACK-003` moved to the separate
    SHA-256 (`b39b3f889055d7d569921a67e7e2712776dda0c98e12319afa55b399022c6570`),
    verify across isolated agent roots, and record the release receipt on local
    `main`. Remote publication remains a separate explicit decision.
+
+** DONE STACK-008 Make Insula the default for all engineering execution
+   Remove language-specific host exemptions. Route direct skills, workers,
+   workspace edits, tool builds and qualification through Insula. Bubblewrap
+   and its admission substrate are Linux-host control-plane operations.
+   macOS uses a remote Linux Insula or a managed Linux VM; macOS-only workloads
+   require an explicit execution decision. Project the shared policy into
+   installed vendored leaves in full, focused and minimal profiles without
+   changing upstream source pins; exercise the direct-entrypoint links.

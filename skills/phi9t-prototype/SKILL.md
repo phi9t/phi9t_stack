@@ -10,7 +10,7 @@ you write for people.
 
 Select execution using the shared
 [architectural defaults](../phi9t/references/architecture.md#2-insula-execution).
-Disposable work retains its Insula or permitted native execution requirements.
+Disposable work runs inside Insula too.
 Create or change recipe files in a task-owned worktree, following
 [Git workspace hygiene](../phi9t/references/workspaces.md).
 

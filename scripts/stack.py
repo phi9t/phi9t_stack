@@ -21,6 +21,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ".phi9t/manifest.json"
+INSULA_POLICY = "skills/phi9t/references/architecture.md"
 
 
 class Refusal(Exception):
@@ -292,10 +293,34 @@ def catalog(source: Path, profile: str) -> tuple[dict[str, FileSnapshot], set[st
                 guides[path] = name
     selected = {}
     for relative, state in payload.items():
+        if relative.endswith("/SKILL.md") and relative.count("/") > 2:
+            if INSULA_POLICY in payload:
+                state = attach_execution_policy(relative, state)
         if relative.endswith(".md"):
             state = resolve_links(relative, state, payload, guides)
         selected[guides.get(relative, relative)] = state
     return selected, set(guides)
+
+
+def attach_execution_policy(relative: str, state: FileSnapshot) -> FileSnapshot:
+    """Project phi9t's execution policy into directly discoverable vendor leaves."""
+    text = state.data.decode()
+    link = os.path.relpath(INSULA_POLICY, str(PurePosixPath(relative).parent))
+    instruction = (
+        "For engineering commands and edits, follow "
+        f"[Insula execution]({link}#2-insula-execution).\n"
+        "This policy applies even when invoked directly or by a worker.\n\n"
+    )
+    offset = 0
+    if text.startswith("---\n"):
+        end = text.find("\n---\n", 4)
+        if end < 0:
+            raise Refusal("Unterminated skill frontmatter: " + relative)
+        offset = end + len("\n---\n")
+        instruction = "\n" + instruction
+    return FileSnapshot(
+        (text[:offset] + instruction + text[offset:]).encode(), state.mode
+    )
 
 
 def resolve_links(

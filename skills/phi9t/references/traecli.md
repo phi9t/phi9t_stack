@@ -1,6 +1,7 @@
 # TRAE CLI adapter
 
-Use the active session's native tools. When invoking the CLI, inspect installed
+Use the active session's tools against the admitted
+[Insula workspace](architecture.md#2-insula-execution) for engineering work. When invoking the CLI, inspect installed
 traecli --help and the chosen subcommand's --help before choosing flags. Model
 names and permission options are discovered runtime capabilities. Inherit the
 configured model by default; preserve the user's selected sandbox and authority.

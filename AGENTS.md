@@ -13,6 +13,9 @@ Own shared skills, their installer, and release packaging for coding agents, not
 
 ## Change and verify
 
+Start engineering work inside an admitted Linux Insula; follow the shared
+[execution policy](skills/phi9t/references/architecture.md#2-insula-execution).
+
 Follow [workspace policy](skills/phi9t/references/workspaces.md): task-owned checkout, linear integration within authority, preserve concurrent work, and verify the exact candidate. Do not bypass failed gates. Leave unlanded work assigned with evidence and a next action. A draft is not delivery.
 
 Run `uv sync --locked` and `./scripts/verify.sh`; exercise installer bytes, modes and side effects in isolated roots. No global installation or network calls in automated checks.

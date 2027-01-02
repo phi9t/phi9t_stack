@@ -5,6 +5,8 @@ description: "Explain technical behavior, findings, or decisions in plain Englis
 
 # Explain with precision and restraint
 
+For engineering commands and edits, follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution).
+
 ## Default voice
 
 Use ASD-STE100-inspired precision and a light Hemingway rhythm for prose

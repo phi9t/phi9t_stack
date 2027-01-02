@@ -1,5 +1,7 @@
 # Use Pocock methods
 
+Follow [Insula execution](architecture.md#2-insula-execution), including for
+direct leaf invocation and delegated workers.
 Apply the target repository's tracker, worktree and landing policy when using a
 Pocock method. An agent can enter through the package router or open a leaf
 directly. In either case, resolve the leaf's calls to other skills from the

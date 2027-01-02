@@ -5,12 +5,14 @@ description: "Bootstrap a repository for agent development or repair a setup age
 
 # Make a repository usable by the next agent
 
+For engineering commands and edits, follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution).
+
 Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
 you write for people.
 
 Apply the shared [architectural defaults](../phi9t/references/architecture.md)
 to execution selection and the newcomer map. Discover the actual program and
-data contracts and their Insula or permitted native path; extend the target's
+data contracts and their admitted Insula path; extend the target's
 existing owners rather than imposing a template tree or a workflow engine.
 
 Resolve the target and read its instructions, current changes, runtime contract,

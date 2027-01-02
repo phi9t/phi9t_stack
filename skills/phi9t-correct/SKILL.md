@@ -5,6 +5,8 @@ description: "Eliminate a recurring class of agent mistakes. Use when repeated c
 
 # Correct the producing system
 
+For engineering commands and edits, follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution).
+
 Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
 you write for people.
 

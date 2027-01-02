@@ -5,6 +5,8 @@ description: "Explore an unfamiliar area and identify promising leads for furthe
 
 # Scout unfamiliar ground
 
+For engineering commands and edits, follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution).
+
 Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
 you write for people.
 

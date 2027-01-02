@@ -20,20 +20,37 @@ roots and public identities stable through a deliberate migration.
 
 ## 2. Insula execution
 
-An Insula is the default unit for running a command. Most commands run in a
-Linux Insula with explicitly captured tools, packages, dependencies, projections
-and runtime policy. Use the target's supported launcher and admission path.
+Start engineering work in a Linux Insula, not on the host. This applies to
+source inspection through commands, worktree edits (including documentation),
+prototypes, dependency and tool builds, formatting, tests, benchmarks, and
+candidate verification before landing. It applies to every phi9t method and
+delegated worker, even for a one-line edit.
 
-The native exceptions are Python running in a managed uv virtual environment and
-native Rust binaries. For Rust builds, inspect free space and existing build/cache
-sizes first, reuse compatible artifacts when safe and bound parallelism and
-output growth. Preserve other tasks' state; cleanup targets only owned outputs.
-Do not multiply large build trees merely to obtain another checkout.
+Discover the supported Insula launcher or an admitted existing session before
+the first engineering command. Use the task's pinned Bundle, private writable
+Estate/worktree, declared tools, dependencies, mounts, network and devices, and
+lifecycle owner. Reuse the same owned session for successive commands. Build
+and run uv, Python and Rust tools inside Insula, including dependency builds
+and uv-managed environments. None is a host execution exemption. For Rust builds, inspect free space and cache sizes
+inside the admitted environment, reuse compatible artifacts and bound resource
+growth. Preserve other tasks' state.
 
-Insula supports Linux. When required execution is unavailable on the current
-host, use an authorized Linux route or report the specific missing capability.
-A wrapper written in Python or Rust does not exempt an arbitrary payload from
-its execution requirements.
+The Linux host runs Bubblewrap itself, and only the minimal substrate needed
+to admit, start, supervise and stop Insulas. Control-plane discovery, staging
+immutable inputs/tool artifacts and publishing the already verified candidate
+may use the authorized external control plane. These operations do not authorize
+host-side editing, dependency builds, tests, or arbitrary payloads. Build the
+launcher and other tools inside an Insula; invoking the necessary launcher on
+the host to start Bubblewrap is not a general Rust or Python exception.
+
+On macOS, Bubblewrap does not run natively. Use an authorized remote Linux Insula
+or a managed local Linux VM running Insula. Keep macOS as the client/control
+plane. A macOS-specific workload that cannot run on Linux requires an explicit
+platform-specific execution decision; Linux verification does not establish
+macOS compatibility. Do not silently substitute a local shell, a uv environment,
+a native binary, a generic container or a different host if Insula admission
+fails. Report the missing capability and request an approved route if needed.
+Pure reasoning and external read-only research do not need a shell.
 
 | Term | Meaning |
 |---|---|
@@ -126,7 +143,7 @@ explicit cancellation/lifetime handling for concurrent work.
 Use clear names, straightforward control flow and the repository's formatting,
 linting and type-checking conventions. Test observable behavior, failure paths
 and composed operations rather than incidental implementation shape. Run Python
-in managed uv environments as specified above.
+in uv-managed environments inside Insula as specified above.
 
 Follow standard Python conventions and the
 [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html),
@@ -181,6 +198,7 @@ repository provides them. Linting gives early feedback; exercise actual script
 behavior and relevant failure paths before accepting executable changes.
 
 Permission to write Bash does not change command execution policy: Bash scripts
-and their payloads use the required Insula path unless an explicit exception
-applies. Exploratory scripts retain freedom of form while preserving correct
-quoting, argument handling and resource ownership.
+and their payloads run inside Insula. Only the narrow host control-plane
+boundary in the Insula execution policy applies. Exploratory scripts retain
+freedom of form while preserving correct quoting, argument handling and
+resource ownership.

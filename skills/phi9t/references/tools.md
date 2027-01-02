@@ -1,6 +1,8 @@
 # Local tools and runtime adapters
 
-Use the runtime adapter only when needed: [Codex](codex.md) or
+Discover and enter the task's [Insula](architecture.md#2-insula-execution)
+before running engineering commands or using file-edit tools. Use the runtime
+adapter only when needed: [Codex](codex.md) or
 [TRAE CLI](traecli.md) for existing clients. Use the packaged [job.py](../scripts/job.py)
 for work that outlives a tool call and [probe.py](../scripts/probe.py) for file
 checks, searches and bounded reads. Run the linked script with the managed

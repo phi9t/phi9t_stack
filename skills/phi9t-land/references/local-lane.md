@@ -49,8 +49,8 @@ File arguments are pinned by their resolved identity and SHA-256. Changes requir
 restoring the frozen policy or an explicit new configuration/qualification plan;
 there is no silent policy refresh. Checks run in the isolated integration worktree.
 Write build outputs, environments and caches outside it. Tracked, untracked or
-ignored worktree changes invalidate the check. Use an Insula or permitted native
-path as required; a Python launcher does not exempt arbitrary workloads.
+ignored worktree changes invalidate the check. Run candidate checks inside the admitted Insula; a Python launcher does not
+exempt arbitrary workloads.
 
 ## Submit and land
 

@@ -34,8 +34,7 @@ Follow our [repository design principles](../phi9t/references/architecture.md)
 and the target repository's instructions. Organize by semantic ownership;
 co-locate related implementation, contracts, tests and docs. Design composable
 program/CLI/service boundaries around explicit data models so an MTS can
-understand the system at those boundaries. Apply Insula execution and its native
-exceptions, and use durable coordination only where the work requires it.
+understand the system at those boundaries. Apply Insula execution, and use durable coordination only where the work requires it.
 For Python, apply the shared [Python engineering principles](../phi9t/references/architecture.md#python-engineering):
 explicit data models and composition are the default, with clear types,
 dependencies, resource ownership and behavior checks.

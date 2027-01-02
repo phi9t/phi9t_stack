@@ -5,6 +5,8 @@ description: "Investigate an open technical question against primary sources and
 
 # Research the question
 
+For engineering commands and edits, follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution).
+
 Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
 you write for people.
 
@@ -115,5 +117,5 @@ alone does not prove latency, resource bounds, interoperability or recovery.
 
 For ownership and program/data contracts, apply the shared
 [architectural defaults](../phi9t/references/architecture.md). Before executing
-any probe, choose its Insula or permitted native path. A research request does
+any probe, choose its admitted Insula path. A research request does
 not itself require a prototype when the primary evidence already answers it.

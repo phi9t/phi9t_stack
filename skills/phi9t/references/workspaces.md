@@ -13,6 +13,10 @@ Mainline landing is a mandatory coding-delivery step. Use
 and salvage of interrupted or overlapping work. Unlanded work remains assigned
 and delivery-incomplete; record an explicit blocker when integration cannot finish.
 
+Perform workspace operations, source edits and candidate checks in the task's
+[Insula](architecture.md#2-insula-execution). Use the existing authoritative
+landing controller only for promotion/publication of the verified candidate.
+
 ## Automata and Jujutsu
 
 Use Jujutsu for all repository operations on a managed host. The configured

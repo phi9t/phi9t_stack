@@ -11,6 +11,13 @@ plan, review or diagnosis read-only beyond requested artifacts. For a known
 answer, answer directly. For a clear small fix, change the owner and exercise
 the caller. Neither needs a new plan or a delegation round.
 
+## Execution first
+
+[Insula execution](references/architecture.md#2-insula-execution) is the default
+for all engineering work, including small edits. Discover and enter the
+admitted Linux Insula before editing or running commands; keep workers and
+verification there. Do not fall back to a host shell if admission fails.
+
 ## Choose by the next missing fact
 
 Follow links in this installation. Start with one method. Change methods

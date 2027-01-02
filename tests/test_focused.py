@@ -84,6 +84,29 @@ class FocusedTests(unittest.TestCase):
         self.assertEqual(tree_state(self.skills), original)
         self.cli("verify")
 
+    def test_insula_policy_reaches_all_installed_methods(self):
+        policy = self.skills / "phi9t/references/architecture.md"
+        for profile in ("full", "focused", "minimal"):
+            with self.subTest(profile=profile):
+                self.cli("install", "--profile", profile)
+                self.cli("verify", "--profile", profile)
+                methods = [
+                    *self.skills.rglob("SKILL.md"),
+                    *self.skills.rglob("METHOD.md"),
+                ]
+                self.assertGreater(len(methods), 19)
+                for method in methods:
+                    links = re.findall(
+                        r"\]\(([^)#\s]+)#2-insula-execution\)", method.read_text()
+                    )
+                    self.assertTrue(
+                        any(
+                            (method.parent / link).resolve() == policy for link in links
+                        ),
+                        f"{profile}: no Insula policy in {method}",
+                    )
+        self.assertIn("Do not silently substitute", policy.read_text())
+
     def test_drift_and_unmanaged_guide_survive_switches(self):
         path = self.skills / "phi9t-pstack/tdd/METHOD.md"
         path.parent.mkdir(parents=True)
