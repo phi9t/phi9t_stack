@@ -15,7 +15,8 @@ Keep read-only requests read-only.
 All engineering runs in an admitted [Insula](references/architecture.md#2-insula-execution),
 including edits, tools, workers and tests. Fail closed on unavailable admission.
 Follow [architecture](references/architecture.md) and [workspace ownership](references/workspaces.md):
-repository-owned dependencies, bounded Estates, and runnable releases.
+repository-owned dependencies, bounded Estates, runnable releases and a
+[co-evolving toolchain](references/architecture.md#co-evolve-the-toolchain).
 
 ## Route by the next missing result
 
