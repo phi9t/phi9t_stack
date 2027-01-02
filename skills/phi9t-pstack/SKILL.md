@@ -49,6 +49,33 @@ Upstream targets Cursor. Map its runtime terms to the host instead of editing it
 - Repository instructions, permissions and landing policy outrank any playbook.
   For phi9t_stack work, [phi9t](../phi9t/SKILL.md) owns workspaces and landing.
 
+## Assimilate Poteto through real work
+
+Borrow before absorbing. When a Poteto practice fits a missing capability or
+offers a useful alternative, delegate a bounded slice to it. Give the worker
+the outcome, installed leaf guides, relevant inputs, constraints and decisive
+check; keep Phi9t as the owner of integration and acceptance. Apply the leaf
+yourself when delegation is unavailable or unnecessary. Do not enable full
+Poteto mode implicitly.
+
+- **Try:** Select 1–3 relevant leaves. Favor real tasks over synthetic
+  exercises; use a contrasting approach when the value is uncertain.
+- **Learn:** In the existing task record, note the pinned practice, task,
+  result, evidence, extra effort and what changed versus normal Phi9t.
+  Record failures and redundant practices too.
+- **Absorb:** On recurring evidence of a useful behavior, extract its
+  smallest transferable principle into the owning Phi9t method. Test on a
+  different representative task, review for overlap and simplify. Retain
+  provenance and land the verified change.
+- **Retire:** Stop routing to a leaf when the native method demonstrably
+  covers its useful behavior. Keep upstream pinned and intact until a
+  separate verified pruning decision; do not import or remove the whole
+  collection at once.
+
+No separate assimilation service, mandatory delegation or new receipt format.
+Revisit findings during normal method maintenance; an untested idea remains
+a candidate, not policy.
+
 ## Skills
 
 - [architect](architect/SKILL.md)
