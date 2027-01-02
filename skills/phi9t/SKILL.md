@@ -37,6 +37,10 @@ authority through every handoff.
 | Run a mission, integrate a candidate or screen an export | [Execute](../phi9t-execute/SKILL.md), [Land](../phi9t-land/SKILL.md) or [Scrub](../phi9t-scrub/SKILL.md) |
 | Apply a named practice or playbook | [pstack](../phi9t-pstack/SKILL.md) |
 
+When a suitable Poteto practice can improve a bounded part of the work, use
+[pstack assimilation](../phi9t-pstack/SKILL.md#assimilate-poteto-through-real-work)
+without replacing the owning Phi9t method.
+
 ## Carry a change through
 
 - Follow [workspace policy](references/workspaces.md) and [architecture and
