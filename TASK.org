@@ -61,3 +61,17 @@ The Automata control plane and `STACK-003` moved to the separate
    nine negative checks (missing acceptance, missing dependency, cycle).
    Existing records preserved; unresolved placement blocks implementation.
    Private planning exercises only; no implementation or external repo edits.
+
+** DONE STACK-014 Co-evolve the engineering toolchain
+   Keep the shared policy small; prefer qualified AUTOMATA and Vignette routes
+   where useful, without mandatory orchestration or modeling. CPU Insula
+   dogfood used installed AUTOMATA source db38936 and Vignette 4fd579d:
+   mission 72 states/84 edges, WAL 575 states/903 edges, both negative variants
+   yielded counterexamples. Three real CLI regressions passed (frozen inputs,
+   rejection/retry, lost supervisor). A two-task AUTOMATA workflow ran vig and
+   separately checked actual SQLite snapshot isolation (1, 1, 3) and truncate
+   refusal/success (1, 0); premature dependent dispatch refused. Exact evidence
+   in /workspace/work/phi9t-toolchain.Jroc1m on the CPU controller. Private
+   worker fixtures only; no production dispatch, promotion or external repo edits.
+   Follow-up: controller snapshots lag mainline; qualify current pinned tools
+   and avoid repeated uv environment recreation before defaulting to them.
