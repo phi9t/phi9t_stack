@@ -43,13 +43,23 @@ host-side editing, dependency builds, tests, or arbitrary payloads. Build the
 launcher and other tools inside an Insula; invoking the necessary launcher on
 the host to start Bubblewrap is not a general Rust or Python exception.
 
-On macOS, Bubblewrap does not run natively. Use an authorized remote Linux Insula
-or a managed local Linux VM running Insula. Keep macOS as the client/control
-plane. A macOS-specific workload that cannot run on Linux requires an explicit
-platform-specific execution decision; Linux verification does not establish
-macOS compatibility. Do not silently substitute a local shell, a uv environment,
-a native binary, a generic container or a different host if Insula admission
-fails. Report the missing capability and request an approved route if needed.
+On Apple Silicon macOS, default to the
+[Insula Workbench native VZ route](https://github.com/phi9t/insula-workbench/tree/main/deployments/03-macos-vz):
+Lima-managed ARM64 Linux, 2 vCPUs, 2 GiB RAM and a sparse 4 GiB OS disk.
+Mount only a dedicated home-backed directory (default `~/.insula/home`) using
+VirtioFS; allocate an explicit private Estate per task there. Keep source,
+uv/Cargo caches and build outputs in that Estate. Keep the guest's immutable
+Bundle store and runtime state on Linux storage. Never project the whole host
+home, credentials or agents. The VM shares its guest network with native
+Insula; offline dependency resolution is not network isolation.
+
+Keep macOS as the client/control plane; Bubblewrap executes natively in Linux.
+Discover the existing VM and admitted Insula before creating another. Use an
+authorized remote Linux Insula for Intel Macs, unavailable local virtualization,
+or workloads exceeding the local profile, with explicit placement. Do not silently substitute a local shell or another runtime for Insula. A macOS-specific workload that cannot run
+on Linux requires an explicit platform-specific execution decision; Linux
+verification does not establish macOS compatibility. Report failed admission
+and request an approved route if needed.
 Pure reasoning and external read-only research do not need a shell.
 
 | Term | Meaning |

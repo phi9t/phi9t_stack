@@ -23,3 +23,10 @@ The Automata control plane and `STACK-003` moved to the separate
    require an explicit execution decision. Project the shared policy into
    installed vendored leaves in full, focused and minimal profiles without
    changing upstream source pins; exercise the direct-entrypoint links.
+
+** DONE STACK-009 Default macOS engineering to native VZ Insula
+   Prefer the qualified Apple Silicon ARM64 Workbench route with its 4 GiB
+   OS disk and scoped home-backed Estate. Preserve explicit remote placement
+   and fail-closed admission. The ARM64 engineering fixture passed initialize,
+   edit/rebuild and reconnect with uv 0.9.27, Python 3.12.12, Rust 1.90.0,
+   offline dependencies and verified finite payload cleanup.
