@@ -32,7 +32,7 @@ authority through every handoff.
 | Choose a boundary or turn decisions into deliverable slices | [Design](../phi9t-design/SKILL.md) or [Pocock](../phi9t-pocock/SKILL.md) |
 | Trace a failure, check a fix or assess a diff | [Debug](../phi9t-debug/SKILL.md), [Verify](../phi9t-verify/SKILL.md) or [Review](../phi9t-review/SKILL.md) |
 | Improve speed or cost | [Benchmark](../phi9t-benchmark/SKILL.md) before changing code |
-| Make setup repeatable, turn a recipe into a tool or prevent recurrence | [Bootstrap](../phi9t-bootstrap/SKILL.md), [Codify](../phi9t-codify/SKILL.md) or [Correct](../phi9t-correct/SKILL.md) |
+| Make setup repeatable, turn a recipe into a tool or prevent recurrence | [Bootstrap](../phi9t-bootstrap/SKILL.md) or [Codify](../phi9t-codify/SKILL.md) |
 | Run a mission, integrate a candidate or screen an export | [Execute](../phi9t-execute/SKILL.md), [Land](../phi9t-land/SKILL.md) or [Scrub](../phi9t-scrub/SKILL.md) |
 | Apply a named practice or playbook | [pstack](../phi9t-pstack/SKILL.md) |
 

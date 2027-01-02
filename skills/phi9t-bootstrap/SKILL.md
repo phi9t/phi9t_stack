@@ -36,7 +36,7 @@ link existing owners and put product-specific commands with their repository.
 Run the documented path from its starting state. A fresh reader must be able to
 follow it without this conversation. An unexercised recipe stays a draft.
 
-Turn observed recurring failures into [structural corrections](../phi9t-correct/SKILL.md).
+[Codify](../phi9t-codify/SKILL.md) repeatable fixes for recurring failures.
 Maintain the packet when its behavior changes. Report the actual check coverage,
 remaining qualification and integration state. A bootstrap does not imply a
 scheduler, deployment, blanket skill installation or automatic merge policy.
