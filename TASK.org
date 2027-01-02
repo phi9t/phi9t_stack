@@ -30,3 +30,9 @@ The Automata control plane and `STACK-003` moved to the separate
    and fail-closed admission. The ARM64 engineering fixture passed initialize,
    edit/rebuild and reconnect with uv 0.9.27, Python 3.12.12, Rust 1.90.0,
    offline dependencies and verified finite payload cleanup.
+
+** TODO STACK-010 Assimilate Poteto incrementally
+   Delegate suitable slices through the pstack adapter, record real outcomes,
+   and absorb recurring useful principles into their owning Phi9t methods.
+   Verify native coverage before retiring delegated routes; preserve upstream
+   provenance. No bulk migration or parallel workflow.
