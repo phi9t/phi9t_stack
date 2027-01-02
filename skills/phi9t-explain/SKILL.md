@@ -1,54 +1,44 @@
 ---
 name: phi9t-explain
-description: "Explain technical behavior, findings, or decisions in plain English. Use for walkthroughs, technical reports to the user, and requests to make an explanation easier to read."
+description: "Trace a system, understand a design or explain technical behavior, findings and decisions. Use for unfamiliar code, walkthroughs and clear technical reports."
 ---
 
-# Explain with precision and restraint
+# Explain
 
-For engineering commands and edits, follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution).
+Follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution)
+for engineering commands. Keep a read-only request read-only.
+
+## Establish the facts
+
+- Identify the reader's question and the system boundary. Use the
+  [architectural defaults](../phi9t/references/architecture.md) to map programs,
+  services, exchanged data and execution boundaries.
+- Trace a representative input from the actual entrypoint to its observable
+  output. Identify the owner, state transitions, failure paths and checks.
+  Inspect callers to distinguish the interface contract from implementation
+  details. Test the model with a safe observation when useful.
+- For design rationale, inspect history, tests and maintained decisions.
+  Consult the issue, document or conversation the question references.
+  Separate recorded rationale from inference. For an existing finding or
+  draft, preserve its evidence and meaning.
 
 ## Default voice
 
-Use ASD-STE100-inspired precision and a light Hemingway rhythm for prose
-that a person will read. Lead with the point. Vary the length of short,
-direct sentences. Let a short sentence carry the consequence. Follow the
-reader's requested voice, language, or format when they specify one.
+Use [ASD-STE100](https://www.asd-ste100.org/about.html)-inspired precision
+and a light Hemingway rhythm. Follow the reader's requested voice and format.
 
-- Name the actor and use a concrete verb. Use the same term for the same thing.
-  Define unfamiliar terms when they first matter. Keep exact commands,
-  identifiers, error text, units, and formulas.
-- Give each sentence one main idea. Prefer 25 words or fewer. Put each
-  condition beside the action it controls. Use an explicit noun when a pronoun
-  could refer to two things.
-- Give each paragraph one topic. Use prose for cause and effect, numbered
-  steps for a procedure, and a table when readers need to compare cases.
-- Keep the strength of each claim. Separate observed behavior from an inference
-  or proposal. Preserve requirements, uncertainty, exceptions, and limits.
-  Keep source links beside the claims they support. Preserve exact quotations
-  and required wording.
+- Lead with the point. Name the actor and use concrete verbs and consistent
+  terms. Prefer short sentences with one main idea; vary their length.
+- Explain cause and effect in prose, procedures in steps and comparisons
+  in tables. Define unfamiliar terms and keep conditions next to actions.
+- Preserve exact commands, identifiers, error text, units, formulas,
+  quotations, requirements, uncertainty and exceptions.
 
-## Build the explanation
+## Answer
 
-1. **Find the reader's question.** Identify what they need to understand or
-   decide. For codebase behavior, use [understand](../phi9t-understand/SKILL.md)
-   to establish the facts. For findings from another method, use that method's
-   evidence. For a supplied draft, preserve its meaning and flag ambiguities
-   that change the answer.
-2. **Lead with the answer.** Put the main point in the first sentence. When the
-   mechanism matters, follow one concrete case. Name who acts, what changes,
-   and what the reader can observe. Include the condition that changes the
-   result.
-3. **Read it once for meaning and once for clarity.** Check claims, names, and
-   conditions against the evidence. Split sentences that make the reader track
-   two ideas at once. Remove words that add no meaning. Share the explanation
-   in the requested format.
+Use one concrete traced example when mechanism matters. Name what changes,
+what the reader can observe and the condition that changes the result.
+Link supporting evidence beside claims and flag the unresolved fact that
+matters. A list of filenames is not a runtime explanation.
 
-## Example
-
-Explain when the controller accepts a task.
-
-> The worker finishes the turn. The controller then runs a separate check.
-> The task becomes accepted if the check passes.
-
-See [ASD-STE100](https://www.asd-ste100.org/about.html) for the standard that
-inspired this voice.
+Read once for accuracy and once for clarity. Remove words that add no meaning.

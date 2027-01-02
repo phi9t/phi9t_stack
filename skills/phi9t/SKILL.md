@@ -27,7 +27,7 @@ authority through every handoff.
 | Need | Next step |
 |---|---|
 | Resume interrupted Automata work | [Reconcile the existing run](../phi9t-execute/references/automata.md) before dispatch |
-| Explain a known fact or trace an unfamiliar path | [Explain](../phi9t-explain/SKILL.md) or [Understand](../phi9t-understand/SKILL.md) |
+| Explain a known fact or trace an unfamiliar path | [Explain](../phi9t-explain/SKILL.md) |
 | Map possibilities, settle a question or test a bet | [Scout](../phi9t-scout/SKILL.md), [Research](../phi9t-research/SKILL.md) or [Prototype](../phi9t-prototype/SKILL.md) |
 | Choose a boundary or turn decisions into deliverable slices | [Design](../phi9t-design/SKILL.md) or [Pocock](../phi9t-pocock/SKILL.md) |
 | Trace a failure, check a fix or assess a diff | [Debug](../phi9t-debug/SKILL.md), [Verify](../phi9t-verify/SKILL.md) or [Review](../phi9t-review/SKILL.md) |
