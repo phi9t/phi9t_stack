@@ -25,7 +25,7 @@ repository-owned dependencies, bounded Estates, and runnable releases.
 | Viable pathway | [Scout](../phi9t-scout/SKILL.md) |
 | Knowledge or evidence | [Research](../phi9t-research/SKILL.md) |
 | Feasibility | [Prototype](../phi9t-prototype/SKILL.md) |
-| Architectural decision | [Design](../phi9t-design/SKILL.md) |
+| Intent to TASK.org or architectural decision | [Design](../phi9t-design/SKILL.md) |
 | Cause of a failure | [Debug](../phi9t-debug/SKILL.md) |
 | Measured speed or cost | [Benchmark](../phi9t-benchmark/SKILL.md) |
 | Repeatable setup | [Bootstrap](../phi9t-bootstrap/SKILL.md) |
