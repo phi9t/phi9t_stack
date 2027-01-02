@@ -1,59 +1,56 @@
 ---
 name: phi9t-design
-description: "Design semantic codebase ownership, program/CLI/service boundaries and data models. Use when a consequential interface or architecture choice needs to be resolved before implementation."
+description: "Turn engineering intent into a design and independently verifiable tasks in TASK.org. Resolve consequential boundaries, data models and architecture choices."
 ---
 
-# Design from first principles
+# Design: intent to TASK.org
 
-For engineering commands and edits, follow [Insula execution](../phi9t/references/architecture.md#2-insula-execution).
+Work in an admitted [Insula](../phi9t/references/architecture.md#2-insula-execution).
+Use [architecture](../phi9t/references/architecture.md) and the
+[default voice](../phi9t-explain/SKILL.md#default-voice).
 
-Use the [default voice](../phi9t-explain/SKILL.md#default-voice) for prose
-you write for people.
+## Orient
 
-[Codify](../phi9t-codify/SKILL.md) owns the recipe-to-production workflow; this
-method supplies its architectural decisions. When called by codify, return those
-decisions to the caller. Exploration recipes remain free-form; production
-structure follows the intended behavior and contracts.
+Lead with why: user operation, intended outcome, constraints and non-goals.
+Read the repository and its existing [task record](../phi9t/references/org-plans.md).
+Answer settled questions directly; separate observed facts from assumptions.
+For a substantial effort, capture intent there before decomposing it.
+Keep read-only design requests read-only.
 
-Apply the shared [architectural defaults](../phi9t/references/architecture.md).
-Name the program boundaries, exchanged data models, semantic owners and
-execution contexts first. Explain one useful composition at the MTS level;
-then sketch the internal modules that support it.
+## Resolve decisions
 
-Restate the goal in terms of the user's operation. Trace the existing behavior
-and constraints before replacing it. Identify the access patterns and invariants
-that the data model must represent. Ask what the design would be if the new
-requirement had existed on day one.
+Borrow [Wayfinder](../phi9t-pocock/engineering/wayfinder/SKILL.md) to map
+decision dependencies and [grilling](../phi9t-pocock/productivity/grilling/SKILL.md)
+for consequential choices. Resolve facts via [Scout](../phi9t-scout/SKILL.md),
+[Research](../phi9t-research/SKILL.md) or [Prototype](../phi9t-prototype/SKILL.md).
+Ask only decisions the user must make; choose reasonable reversible defaults.
+Branch and backtrack on evidence; leave unknowns explicit.
 
-Write a caller's usage example first. Sketch the essential types, public
-signatures, ownership and failure behavior needed to make that usage natural.
-One owner per invariant; derive values instead of synchronizing copies. Validate
-external input at the boundary and keep internal operations simple. If concurrent
-actors can interfere, separate their state before adding coordination.
+Sketch the caller's usage, semantic owners, interfaces, data models, failure
+behavior and invariants. [Model the domain](../phi9t-pstack/principle-model-the-domain/SKILL.md)
+rather than scatter state. Compare alternatives; make every layer or durable
+coordinator justify its complexity. Separate writers before coordinating them.
+Name the decisive observation and tradeoff, not just the chosen mechanism.
 
-Make complexity earn its place. Tie added coordination, durable state or another
-layer to a specific consequential failure, observed or credibly anticipated.
-Choose the smallest adequate mechanism and state what would demonstrate its
-benefit and operational cost. Anticipate expensive or destructive failures
-before they occur. Parallelism and durability solve different problems; neither
-requires the other. Test simplification too: remove mechanisms incrementally and
-check that the required behavior and recovery still hold.
+## Specify and decompose
 
-When a consequential choice is open, compare distinct alternatives. Use a
-bounded [prototype](../phi9t-prototype/SKILL.md) for the fact that could change the
-choice. More reviewers cannot answer a question that needs a measurement. Use
-independent candidates only when permitted and useful.
+Use [to-spec](../phi9t-pocock/engineering/to-spec/SKILL.md) and
+[to-tickets](../phi9t-pocock/engineering/to-tickets/SKILL.md) through the
+[planning adapter](../phi9t/references/pocock-planning.md).
+Keep intent, decisions, evidence and tasks in the repository's TASK.org
+(or existing authoritative tracker); no parallel spec or ticket store.
 
-Use [research](../phi9t-research/SKILL.md) when the choice depends on an external
-contract, prior result or unfamiliar source. Carry its citations and unresolved
-claims into the prototype or design rationale rather than treating a summary as
-proof of runtime behavior.
+A decision item settles a question. An implementation item delivers a behavior.
+Sequence [verifiable units](../phi9t-pstack/principle-sequence-verifiable-units/SKILL.md):
+small complete slices, each with inputs, permitted effects, observable acceptance,
+a counterexample and actual blockers. Recurse only until one owner can execute
+a slice in a fresh context. Derive edges from consumed results, not arbitrary
+ordering. Unresolved decisions block dependent implementation; independent
+exploration can proceed. Use stable named tasks; preserve existing entries.
 
-Record the selected shape, rejected alternative, accepted tradeoff, unresolved
-fact and proof needed. Detail an execution plan only after the uncertainty is
-small enough to implement. Sequence independently verifiable units. Continue
-implementation when already requested; honor an explicit design-only boundary.
-
-Revisit the shape when unrelated callers repeatedly need the same workaround,
-casts, hidden ordering or knowledge of internals. Fix the owner or representation
-rather than adding another layer around the symptom.
+Review the plan against the original intent and failure cases. Record evidence,
+open choices, dependencies and the next ready action. Update the plan as
+observations change; bind any dispatched mission to its accepted plan revision.
+AUTOMATA owns attempts, receipts and execution state, not the intent.
+A plan grants no new authority. Continue implementation only when requested;
+[Codify](../phi9t-codify/SKILL.md) owns recipe-to-production delivery.
