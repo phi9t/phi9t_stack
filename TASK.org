@@ -52,3 +52,12 @@ The Automata control plane and `STACK-003` moved to the separate
    nested guide mismatch. Fix both with regression coverage; two local test
    bundles were byte-identical and the full bundled install/verify/restore
    qualified. Test bundles use a private snapshot; no release tag or publish.
+
+** DONE STACK-013 Codify intent-to-TASK.org planning
+   Design owns intent, decisions and verifiable task decomposition; reuse
+   Pocock and Poteto without adding another tracker or schema. Insula dogfood:
+   bounded stack qualification, AUTOMATA live-store readiness and Insula
+   claimed Estate storage produced ten tasks with acyclic dependencies and
+   nine negative checks (missing acceptance, missing dependency, cycle).
+   Existing records preserved; unresolved placement blocks implementation.
+   Private planning exercises only; no implementation or external repo edits.
