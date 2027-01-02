@@ -21,6 +21,10 @@ work. Never create an extra tracker or per-ticket scratch directory.
 
 ## From a decision to a ticket
 
+[Design](../../phi9t-design/SKILL.md) owns intent-to-task transformation.
+Use decision items and vertical slices in the existing tracker, not vendor issue
+labels or a second ticket hierarchy. Preserve the caller's read-only boundary.
+
 Use [Wayfinder](../../phi9t-pocock/engineering/wayfinder/SKILL.md) when an effort
 needs a shared map of open decisions. Resolve independent questions together
 when the context permits. Check the conversation, repository or a cheap probe
