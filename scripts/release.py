@@ -109,17 +109,16 @@ def build(args) -> dict:
         "scripts/install.sh",
         "scripts/release.py",
         "scripts/vendor.py",
-        "docs/provenance.md",
-        "docs/release-bundle.md",
         f"releases/{version}.md",
     }
+    readme_paths = {"README.md", "docs/release-bundle.md", "docs/provenance.md"}
     files = {}
     for entry in git(repo, "ls-tree", "-rz", commit).split(b"\0"):
         if not entry:
             continue
         metadata, raw_name = entry.split(b"\t", 1)
         name = raw_name.decode()
-        if name not in required and not name.startswith("skills/"):
+        if name not in required | readme_paths and not name.startswith("skills/"):
             continue
         mode, kind, blob = metadata.split()
         if not safe_name(name) or kind != b"blob" or mode not in (b"100644", b"100755"):
@@ -133,7 +132,11 @@ def build(args) -> dict:
         files[name] = ArtifactFile(data, int(mode, 8) & 0o777)
     if required - files.keys() or not any(name.startswith("skills/") for name in files):
         raise Refusal("Committed release inputs are incomplete")
-    files["README.md"] = files.pop("docs/release-bundle.md")
+    if "README.md" not in files:
+        if not {"docs/release-bundle.md", "docs/provenance.md"} <= files.keys():
+            raise Refusal("Committed release README is missing")
+        files["README.md"] = files["docs/release-bundle.md"]
+    files.pop("docs/release-bundle.md", None)
     identity = {"version": version, "source_commit": commit, "source_tree": tree}
     distribution = "skills/phi9t/references/distribution.json"
     if distribution in files:
@@ -236,7 +239,6 @@ def inspect_archive(path: Path, expected: str = "") -> tuple[dict, dict, str]:
         "scripts/install.sh",
         "scripts/release.py",
         "scripts/vendor.py",
-        "docs/provenance.md",
         "skills/phi9t/SKILL.md",
         "skills/phi9t/references/distribution.json",
         f"releases/{manifest['version']}.md",
@@ -321,11 +323,18 @@ def qualify(args) -> dict:
         if not relative.startswith("skills/"):
             continue
         actual = target / relative
+        # The full projection injects the shared execution policy into vendored
+        # leaf guides. The preceding verify checks exact projected bytes and
+        # modes; all other files must also match the archived source directly.
+        projected = (
+            relative.endswith("/SKILL.md")
+            and relative.count("/") > 2
+            and "skills/phi9t/references/architecture.md" in files
+        )
         if (
-            actual.read_bytes() != value.data
-            or actual.stat().st_mode & 0o777 != value.mode
-        ):
-            raise Refusal("Installed bytes/modes differ from bundle")
+            not projected and actual.read_bytes() != value.data
+        ) or actual.stat().st_mode & 0o777 != value.mode:
+            raise Refusal("Installed bytes/modes differ from bundle: " + relative)
     help_result = subprocess.run(
         [
             sys.executable,
