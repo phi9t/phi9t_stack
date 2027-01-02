@@ -18,9 +18,12 @@ Keep production systems and unrelated work intact.
    measurements and prior attempts. Explore promising alternatives rather
    than committing to the first idea.
 2. Try things. Build the smallest useful probe or script, run it against real
-   representative inputs, observe the result and pivot on failure. Use
-   independent subagents when useful and permitted; bound their scope and
-   budget. Call [research](../phi9t-research/SKILL.md) for disputed facts.
+   representative inputs and observe the result. Branch out and backtrack:
+   mark observed milestones and preserve checkpoints (code, inputs, results
+   and assumptions) at useful decision points. Try distinct paths; when one
+   stalls, return to a checkpoint and carry forward what worked or failed.
+   Revisit a disproven path only with new evidence. Use independent subagents
+   when useful and permitted; bound their scope and budget. Call [research](../phi9t-research/SKILL.md) for disputed facts.
 3. Repeat until a viable pathway is demonstrated or the budget ends.
    Check the decisive observation and a meaningful negative control; distinguish
    measured results from plausible but untested approaches.
